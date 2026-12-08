@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
 import { findJava, javaCandidates } from "../src/java.js";
+import { LIBRARY_SCHEME, LIBRARY_TEXT_REQUEST } from "../src/libraries.js";
 import { TRANSLATE_COMMAND, TRANSLATE_REQUEST, TranslateResult } from "../src/translation.js";
 
 const EXTENSION = join(__dirname, "..");
@@ -101,6 +102,53 @@ test("translates a model to Modelica with crml/translate, and offers it above th
         { uri: "file:///test/L.crml", text: "library L is {\n};", within: "" });
     assert.equal(library.translated, false);
     assert.equal(library.message, "L is a library: only a model can be translated to Modelica.");
+
+    await connection.sendRequest("shutdown");
+    await connection.sendNotification("exit");
+    assert.equal(await exited, 0);
+    connection.dispose();
+});
+
+test("goes to definitions, also in a bundled library, whose text it serves", { skip: !existsSync(JAR) && "no server jar; run npm run build:server" }, async () => {
+    const java = await findJava(javaCandidates(undefined, EXTENSION, process.env));
+    const server = spawn(java.executable, ["-jar", JAR], { stdio: ["pipe", "pipe", "inherit"] });
+    const exited = new Promise<number | null>(resolve => server.on("exit", resolve));
+    const connection = createMessageConnection(new StreamMessageReader(server.stdout), new StreamMessageWriter(server.stdin));
+    connection.listen();
+
+    const result = await connection.sendRequest<{ capabilities: { definitionProvider?: boolean } }>("initialize",
+        { processId: process.pid, rootUri: null, capabilities: { textDocument: { definition: { linkSupport: true } } } });
+    assert.equal(result.capabilities.definitionProvider, true);
+    await connection.sendNotification("initialized", {});
+
+    const uri = "file:///test/Speed.crml";
+    const text = "model Speed is ETL union {\n  Boolean a is external;\n  Boolean b is a 'implies' a;\n};";
+    await connection.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId: "crml", version: 1, text } });
+    type Link = { targetUri: string, targetSelectionRange: { start: { line: number } }, originSelectionRange: unknown };
+
+    const variable = await connection.sendRequest<Link[]>("textDocument/definition",
+        { textDocument: { uri }, position: { line: 2, character: 15 } }); // a
+    assert.equal(variable.length, 1);
+    assert.equal(variable[0].targetUri, uri);
+    assert.deepEqual(variable[0].targetSelectionRange, { start: { line: 1, character: 10 }, end: { line: 1, character: 11 } });
+
+    const operator = await connection.sendRequest<Link[]>("textDocument/definition",
+        { textDocument: { uri }, position: { line: 2, character: 19 } }); // 'implies'
+    assert.equal(operator.length, 1);
+    assert.equal(operator[0].targetUri, `${LIBRARY_SCHEME}:/ETL.crml`);
+
+    // What VS Code does to show it: ask for the text, then open the document.
+    const library = await connection.sendRequest<string | null>(LIBRARY_TEXT_REQUEST, { uri: operator[0].targetUri });
+    assert.match(library ?? "", /^library ETL is \{/m);
+    assert.match(library?.split(/\r?\n/)[operator[0].targetSelectionRange.start.line] ?? "", /'implies'/);
+    assert.equal(await connection.sendRequest(LIBRARY_TEXT_REQUEST, { uri: "file:///test/ETL.crml" }), null);
+
+    await connection.sendNotification("textDocument/didOpen",
+        { textDocument: { uri: operator[0].targetUri, languageId: "crml", version: 1, text: library } });
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: operator[0].targetUri } });
+    const again = await connection.sendRequest<Link[]>("textDocument/definition",
+        { textDocument: { uri }, position: { line: 2, character: 19 } });
+    assert.equal(again[0]?.targetUri, operator[0].targetUri, "closing the library's document leaves the library loaded");
 
     await connection.sendRequest("shutdown");
     await connection.sendNotification("exit");

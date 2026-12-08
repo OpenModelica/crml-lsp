@@ -50,9 +50,11 @@ public class CrmlLanguageServer implements LanguageServer, LanguageClientAware {
         // Asked for explicitly (Ctrl+Space): no trigger characters.
         capabilities.setCompletionProvider(new CompletionOptions(true, null));
         capabilities.setHoverProvider(true);
+        capabilities.setDefinitionProvider(true);
         capabilities.setCodeLensProvider(new CodeLensOptions(false));
         documents.support(clientSupport(params));
         documents.hoverMarkdown(hoverMarkdown(params));
+        documents.definitionLinks(definitionLinks(params));
         if (!option(params, CLIENT_HIGHLIGHTING)) {
             SemanticTokensWithRegistrationOptions tokens = new SemanticTokensWithRegistrationOptions(SemanticTokensProvider.LEGEND);
             tokens.setFull(true);
@@ -88,6 +90,13 @@ public class CrmlLanguageServer implements LanguageServer, LanguageClientAware {
         return params.getCapabilities().getTextDocument().getHover().getContentFormat().contains(MarkupKind.MARKDOWN);
     }
 
+    /** True if the client takes links for definitions (LSP 3.14), false if it does not say. */
+    private static boolean definitionLinks(InitializeParams params) {
+        return params.getCapabilities() != null && params.getCapabilities().getTextDocument() != null
+            && params.getCapabilities().getTextDocument().getDefinition() != null
+            && Boolean.TRUE.equals(params.getCapabilities().getTextDocument().getDefinition().getLinkSupport());
+    }
+
     private static boolean option(InitializeParams params, String name) {
         Object options = params.getInitializationOptions();
         if (!(options instanceof JsonObject)) return false;
@@ -102,6 +111,25 @@ public class CrmlLanguageServer implements LanguageServer, LanguageClientAware {
     @JsonRequest(Translations.METHOD)
     public CompletableFuture<Translations.Result> translate(Translations.Params params) {
         return documents.translate(params);
+    }
+
+    /** The method of {@link #libraryText}. */
+    static final String LIBRARY_TEXT_METHOD = "crml/libraryText";
+
+    /** The parameters of {@link #libraryText}. */
+    public static final class LibraryTextParams {
+        /** The URI of a bundled library, e.g. crml-library:/ETL.crml, as definitions name it. */
+        public String uri;
+    }
+
+    /**
+     * {@code crml/libraryText}: the text of a bundled library, so that the
+     * client can show it, read-only, when a definition is in it; null if the
+     * URI is not that of a bundled library.
+     */
+    @JsonRequest(LIBRARY_TEXT_METHOD)
+    public CompletableFuture<String> libraryText(LibraryTextParams params) {
+        return CompletableFuture.completedFuture(params == null ? null : Analyzer.libraryText(params.uri));
     }
 
     @Override

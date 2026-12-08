@@ -18,6 +18,7 @@ import org.eclipse.lsp4j.CompletionItem;
 import org.eclipse.lsp4j.CompletionList;
 import org.eclipse.lsp4j.CompletionParams;
 import org.eclipse.lsp4j.Diagnostic;
+import org.eclipse.lsp4j.DefinitionParams;
 import org.eclipse.lsp4j.DidChangeTextDocumentParams;
 import org.eclipse.lsp4j.DidCloseTextDocumentParams;
 import org.eclipse.lsp4j.DidOpenTextDocumentParams;
@@ -25,6 +26,8 @@ import org.eclipse.lsp4j.DidSaveTextDocumentParams;
 import org.eclipse.lsp4j.DocumentSymbol;
 import org.eclipse.lsp4j.DocumentSymbolParams;
 import org.eclipse.lsp4j.Hover;
+import org.eclipse.lsp4j.Location;
+import org.eclipse.lsp4j.LocationLink;
 import org.eclipse.lsp4j.HoverParams;
 import org.eclipse.lsp4j.PublishDiagnosticsParams;
 import org.eclipse.lsp4j.SemanticTokens;
@@ -56,6 +59,8 @@ public class CrmlTextDocumentService implements TextDocumentService {
     private volatile CompletionEngine.ClientSupport support = CompletionEngine.ClientSupport.FULL;
     /** True if the client shows Markdown in hovers. */
     private volatile boolean hoverMarkdown = true;
+    /** True if the client takes links for definitions, with the range of the origin and of the whole target. */
+    private volatile boolean definitionLinks = true;
     /** The documentation of the items of the last completion, by the id in their data. */
     private volatile Map<String, String> lastDocumentation = new HashMap<>();
     /** Made on the analysis thread, which alone uses it; loading the libraries takes a moment. */
@@ -71,6 +76,10 @@ public class CrmlTextDocumentService implements TextDocumentService {
 
     void hoverMarkdown(boolean hoverMarkdown) {
         this.hoverMarkdown = hoverMarkdown;
+    }
+
+    void definitionLinks(boolean definitionLinks) {
+        this.definitionLinks = definitionLinks;
     }
 
     @Override
@@ -163,6 +172,31 @@ public class CrmlTextDocumentService implements TextDocumentService {
                 e.printStackTrace();
                 return null;
             }
+        }, analysis);
+    }
+
+    /**
+     * On the analysis thread, as completion. Links if the client takes them;
+     * else the locations of the declarations' names.
+     */
+    @Override
+    public CompletableFuture<Either<List<? extends Location>, List<? extends LocationLink>>> definition(DefinitionParams params) {
+        String uri = params.getTextDocument().getUri();
+        return CompletableFuture.supplyAsync(() -> {
+            ParsedDocument document = parsed(uri);
+            List<LocationLink> links = new ArrayList<>();
+            if (document != null) {
+                try {
+                    links = analyzer().definition(uri, document, params.getPosition());
+                } catch (RuntimeException e) {
+                    System.err.println("Going to a definition in " + uri + " failed:");
+                    e.printStackTrace();
+                }
+            }
+            if (definitionLinks) return Either.<List<? extends Location>, List<? extends LocationLink>>forRight(links);
+            List<Location> locations = new ArrayList<>();
+            for (LocationLink link : links) locations.add(new Location(link.getTargetUri(), link.getTargetSelectionRange()));
+            return Either.<List<? extends Location>, List<? extends LocationLink>>forLeft(locations);
         }, analysis);
     }
 

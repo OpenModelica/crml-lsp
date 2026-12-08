@@ -76,6 +76,7 @@ class LifecycleTest {
         assertTrue(capabilities.getDocumentSymbolProvider().getLeft());
         assertNotNull(capabilities.getCompletionProvider());
         assertNotNull(capabilities.getSemanticTokensProvider());
+        assertTrue(capabilities.getDefinitionProvider().getLeft());
         remote.initialized(new InitializedParams());
         remote.shutdown().get(10, TimeUnit.SECONDS);
     }

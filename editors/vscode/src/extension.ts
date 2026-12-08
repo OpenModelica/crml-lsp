@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { LanguageClient } from "vscode-languageclient/node";
 import { lexicalTokens, TOKEN_TYPES } from "./lexical.js";
+import { LIBRARY_SCHEME, LIBRARY_TEXT_REQUEST, LibraryTextParams, missingLibraryText } from "./libraries.js";
 import { startLanguageServer } from "./server.js";
 import { registerTranslation } from "./translate.js";
 
@@ -17,6 +18,25 @@ class LexicalSemanticTokensProvider implements vscode.DocumentSemanticTokensProv
             builder.push(token.line, token.character, token.length, TOKEN_TYPES.indexOf(token.type));
         }
         return builder.build();
+    }
+}
+
+/**
+ * The text of the libraries bundled with the server, for definitions in them:
+ * read-only documents, which the client then also sends to the server. Asked
+ * for when such a document opens, possibly while the server is still starting,
+ * e.g. for an editor restored with the window.
+ */
+class LibraryContentProvider implements vscode.TextDocumentContentProvider {
+    constructor(private readonly started: () => Promise<LanguageClient | undefined>) {
+    }
+
+    async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
+        const server = await this.started();
+        if (!server) return missingLibraryText(uri.toString(), "the CRML language server is not running.");
+        const params: LibraryTextParams = { uri: uri.toString() };
+        const text = await server.sendRequest<string | null>(LIBRARY_TEXT_REQUEST, params);
+        return text ?? missingLibraryText(uri.toString(), "the CRML language server has no such library.");
     }
 }
 
@@ -37,15 +57,22 @@ export function activate(context: vscode.ExtensionContext): void {
             output.show(true);
         }
     };
+    let starting: Promise<void> = Promise.resolve();
+    context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(LIBRARY_SCHEME,
+        new LibraryContentProvider(async () => {
+            await starting;
+            return client;
+        })));
     registerTranslation(context, () => client, output);
     context.subscriptions.push(vscode.commands.registerCommand("crml.restartLanguageServer", async () => {
         await client?.stop();
         client = undefined;
-        await start();
+        starting = start();
+        await starting;
     }));
 
     // Not awaited: highlighting is already registered and must not wait for the JVM.
-    void start();
+    starting = start();
 }
 
 export function deactivate(): Thenable<void> | undefined {

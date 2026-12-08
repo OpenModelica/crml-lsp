@@ -13,6 +13,14 @@ Language support for CRML, the Common Requirement Modeling Language.
 - **Hover** information: the declared type and documentation of a variable,
   the signature and documentation of the operator a call resolves to, and the
   type the compiler infers for an expression, such as `Boolean` or `Real {}`.
+- **Go to Definition** (`F12`, `Ctrl+Click`) of what a name refers to: a
+  variable, each segment of a path such as `p1.inlet.open`, a class or type,
+  the type a type is based on, a superclass, the member a constructor binds
+  (`cav` in `new Pump (cav is false)`), the operator a call resolves to (at
+  any of its keywords), and the library or model in `… union`. The
+  declaration can be in the file, another open file or a library bundled
+  with the language server, which then opens read-only. Built-in types and
+  operators have no declaration to go to.
 - **Outline** of models, classes, types, variables, operators and templates,
   also in the breadcrumbs and through *Go to Symbol in Editor* (`Ctrl+Shift+O`).
 - **Completion** with `Ctrl+Space`: what can be written at the cursor, also

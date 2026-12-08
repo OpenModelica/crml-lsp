@@ -19,6 +19,7 @@ import org.eclipse.lsp4j.CompletionItem;
 import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.DiagnosticSeverity;
 import org.eclipse.lsp4j.Hover;
+import org.eclipse.lsp4j.LocationLink;
 import org.eclipse.lsp4j.Position;
 import org.openmodelica.crml.language.workspace.CrmlDiagnostic;
 import org.openmodelica.crml.language.workspace.CrmlResource;
@@ -41,6 +42,11 @@ import org.openmodelica.crml.model.metamodel.Model;
  * documents, by their declared names. A document that others depend on is
  * not reanalysed when it changes: theirs is, the next time they change.
  *
+ * <p>A bundled library can be open as a document too, read-only under its
+ * {@link #LIBRARY_SCHEME} URI, e.g. after going to the definition of one of
+ * its operators: it is answered from the library as loaded, never reloaded,
+ * nor forgotten when it is closed, and its problems are not reported.
+ *
  * <p>Not thread-safe: the server analyses on a single thread.
  */
 public final class Analyzer {
@@ -53,12 +59,17 @@ public final class Analyzer {
 
     private final CrmlWorkspace workspace = new CrmlWorkspace();
     private final List<CrmlResource> libraries = new ArrayList<>();
+    /** By URI: the text each resource of the workspace was loaded from, for positions in it. */
+    private final Map<String, String> texts = new HashMap<>();
     /** By document: what was visible in its root the last time it had a DOM. */
     private final Map<String, ScopeSnapshot> lastScopes = new HashMap<>();
 
     public Analyzer() {
         for (String name : LIBRARIES) {
-            libraries.add(workspace.load(URI.createURI(LIBRARY_SCHEME + ":/" + name), read(name)));
+            String text = read(name);
+            CrmlResource library = workspace.load(URI.createURI(libraryUri(name)), text);
+            texts.put(library.getURI().toString(), text);
+            libraries.add(library);
         }
         workspace.resolve();
         // Documents are not told about these: they are the server's own.
@@ -81,9 +92,10 @@ public final class Analyzer {
      * @param uri the document's URI, as the client names it
      */
     public List<Diagnostic> diagnose(String uri, ParsedDocument document) {
+        if (isLibrary(uri)) return new ArrayList<>();
         // Loaded even with syntax errors, so documents depending on it are
         // told it is broken rather than missing.
-        CrmlResource resource = workspace.load(URI.createURI(uri), document.text);
+        CrmlResource resource = load(uri, document);
         if (!document.errors.isEmpty()) {
             return Diagnostics.syntax(document);
         }
@@ -103,8 +115,8 @@ public final class Analyzer {
      */
     public List<CompletionItem> complete(String uri, ParsedDocument document, Position position,
                                          CompletionEngine.ClientSupport support, Map<String, String> documentation) {
-        CrmlResource resource = workspace.load(URI.createURI(uri), document.text);
-        workspace.resolve();
+        CrmlResource resource = analysed(uri, document);
+        if (resource == null) return new ArrayList<>();
         return CompletionEngine.complete(document, position, scopeAt(uri, resource, document, position),
             dependable(resource), support, documentation);
     }
@@ -116,9 +128,55 @@ public final class Analyzer {
      * @param markdown true if the client shows Markdown in hovers
      */
     public Hover hover(String uri, ParsedDocument document, Position position, boolean markdown) {
+        CrmlResource resource = analysed(uri, document);
+        return resource == null ? null : Hovers.at(resource, document, position, markdown);
+    }
+
+    /**
+     * Where what is named at {@code position} is declared: in the document,
+     * another open document or a bundled library; empty if nowhere, e.g. for
+     * a built-in. The document is analysed as it is now, as for completion.
+     */
+    public List<LocationLink> definition(String uri, ParsedDocument document, Position position) {
+        CrmlResource resource = analysed(uri, document);
+        if (resource == null) return new ArrayList<>();
+        return Definitions.at(resource, document, position, workspace,
+            declaring -> texts.get(declaring.getURI().toString()));
+    }
+
+    /** The text of a bundled library, by its URI; null if it is not one. */
+    static String libraryText(String uri) {
+        for (String name : LIBRARIES) {
+            if (libraryUri(name).equals(uri)) return read(name);
+        }
+        return null;
+    }
+
+    /** True for the URI of a bundled library, e.g. crml-library:/ETL.crml. */
+    static boolean isLibrary(String uri) {
+        return uri != null && uri.startsWith(LIBRARY_SCHEME + ":");
+    }
+
+    private static String libraryUri(String name) {
+        return LIBRARY_SCHEME + ":/" + name;
+    }
+
+    /** Loads the document's text under its URI, and remembers the text. */
+    private CrmlResource load(String uri, ParsedDocument document) {
         CrmlResource resource = workspace.load(URI.createURI(uri), document.text);
+        texts.put(resource.getURI().toString(), document.text);
+        return resource;
+    }
+
+    /**
+     * The document, loaded as it is now and resolved; a bundled library as it
+     * was loaded (null if there is no such library).
+     */
+    private CrmlResource analysed(String uri, ParsedDocument document) {
+        if (isLibrary(uri)) return resource(uri);
+        CrmlResource resource = load(uri, document);
         workspace.resolve();
-        return Hovers.at(resource, document, position, markdown);
+        return resource;
     }
 
     /**
@@ -131,7 +189,12 @@ public final class Analyzer {
      *     those of the translation included
      */
     public Translations.Outcome translate(String uri, ParsedDocument document, String within) {
-        CrmlResource resource = workspace.load(URI.createURI(uri), document.text);
+        if (isLibrary(uri)) {
+            return new Translations.Outcome(Translations.Result.refused(
+                "This is a library bundled with the language server: only a model can be translated to Modelica."),
+                new ArrayList<>());
+        }
+        CrmlResource resource = load(uri, document);
         if (!document.errors.isEmpty()) {
             return new Translations.Outcome(Translations.Result.refused(
                 "The file has syntax errors; fix them first."), Diagnostics.syntax(document));
@@ -237,9 +300,11 @@ public final class Analyzer {
 
     /** Forgets a closed document: other documents can no longer depend on it. */
     public void close(String uri) {
+        if (isLibrary(uri)) return;
         lastScopes.remove(uri);
         CrmlResource resource = resource(uri);
         if (resource == null) return;
+        texts.remove(resource.getURI().toString());
         workspace.getIndex().remove(resource);
         resource.unload();
         workspace.getResourceSet().getResources().remove(resource);
