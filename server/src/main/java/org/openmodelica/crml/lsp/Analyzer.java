@@ -118,7 +118,20 @@ public final class Analyzer {
         CrmlResource resource = analysed(uri, document);
         if (resource == null) return new ArrayList<>();
         return CompletionEngine.complete(document, position, scopeAt(uri, resource, document, position),
-            dependable(resource), support, documentation);
+            dependable(resource), support, documentation, rootName(uri));
+    }
+
+    /**
+     * The name a model or library in the file would have by convention: the
+     * file's, as the compiler names the Modelica file after it (Speed.crml,
+     * Speed.mo); null if it is no CRML name.
+     */
+    static String rootName(String uri) {
+        String file = URI.createURI(uri).lastSegment();
+        if (file == null) return null;
+        String name = file.endsWith(".crml") ? file.substring(0, file.length() - ".crml".length()) : file;
+        name = URI.decode(name);
+        return name.matches("[A-Za-z_][A-Za-z0-9_]*") ? name : null;
     }
 
     /**

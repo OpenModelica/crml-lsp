@@ -45,6 +45,8 @@ final class CompletionContext {
     private static final int LESS = tokenType("'<'");
     private static final int BOOLEAN = tokenType("'Boolean'");
     private static final int FLATTEN = tokenType("'flatten'");
+    private static final int CONSTANT = tokenType("'constant'");
+    private static final int FIXED = tokenType("'fixed'");
 
     final Place place;
     /** The tokens the grammar allows where the replaced text starts. */
@@ -62,11 +64,19 @@ final class CompletionContext {
     final String prefix;
     /** The type declared for the value being written, e.g. Boolean in {@code Boolean b is |}; null if unknown. */
     final String expectedType;
+    /**
+     * True where a declaration of a variable starts: in a model, library or
+     * class, also after {@code constant}; not where only a type is written,
+     * e.g. in {@code Operator [ | ]} or after {@code new}.
+     */
+    final boolean declaration;
+    /** True if the rest of the line after the replaced text is blank, so a whole declaration can be inserted. */
+    final boolean lineEnds;
     /** The code point index of the cursor, as ANTLR and the source map count. */
     final int cursor;
 
     private CompletionContext(Place place, IntervalSet expected, int start, int end, int rangeEnd, String prefix,
-                              String expectedType, int cursor) {
+                              String expectedType, int cursor, boolean declaration, boolean lineEnds) {
         this.place = place;
         this.expected = expected;
         this.start = start;
@@ -75,13 +85,15 @@ final class CompletionContext {
         this.prefix = prefix;
         this.expectedType = expectedType;
         this.cursor = cursor;
+        this.declaration = declaration;
+        this.lineEnds = lineEnds;
     }
 
     static CompletionContext at(ParsedDocument document, Position position) {
         int end = document.positions.offset(position);
         int cursor = document.positions.codePointIndex(end);
         if (KeywordCompletion.insideCommentOrString(document, end, false)) {
-            return new CompletionContext(Place.NONE, new IntervalSet(), end, end, end, "", null, cursor);
+            return new CompletionContext(Place.NONE, new IntervalSet(), end, end, end, "", null, cursor, false, false);
         }
         int start = replacedFrom(document.text, end);
         int rangeEnd = document.text.startsWith("'", start) ? closingQuote(document.text, end) : end;
@@ -92,8 +104,21 @@ final class CompletionContext {
             : expected.contains(FLATTEN) ? Place.DEPENDENCY
             : inFlatten(document.text.substring(0, start)) ? Place.FLATTENED
             : Place.OTHER;
+        // After 'fixed' only a type can follow, but it is the declaration's.
+        boolean declaration = expected.contains(CONSTANT) || expected.contains(FIXED)
+            || document.text.substring(0, start).matches("(?s).*\\bfixed\\s*");
         return new CompletionContext(place, expected, start, end, rangeEnd, document.text.substring(start, end),
-            declaredType(document, cursor), cursor);
+            declaredType(document, cursor), cursor, declaration, lineEnds(document.text, rangeEnd));
+    }
+
+    /** True if the text from {@code offset} to the end of its line is blank. */
+    private static boolean lineEnds(String text, int offset) {
+        for (int i = offset; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\n' || c == '\r') return true;
+            if (!Character.isWhitespace(c)) return false;
+        }
+        return true;
     }
 
     /** True if the typed text starts a quoted keyword, e.g. {@code 'becomes tr}. */

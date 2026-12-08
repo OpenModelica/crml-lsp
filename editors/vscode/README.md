@@ -34,6 +34,13 @@ Language support for CRML, the Common Requirement Modeling Language.
     the keywords the grammar allows.
   - After `model M is` or `X union`: the libraries and models to depend on,
     inserted with their `union`.
+  - Templates, to fill in with `Tab`, where a whole construct can be written
+    and nothing follows on the line:
+    - `model` and `library`: `model Name is { … };`, named after the file;
+    - `class`: `class Name is { … };`;
+    - a type where a declaration starts, in a model, library or class:
+      `Boolean name is value;`, and for a class `Pump name is new Pump;`.
+      Where only a type is written, as in `Operator [ … ]`, the type alone.
   - Operators and values of the type being defined are listed first, then
     the model's own before those of libraries.
   - Details show the type and the library; the documentation shows the

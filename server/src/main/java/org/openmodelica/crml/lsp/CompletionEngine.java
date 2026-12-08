@@ -29,6 +29,17 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either;
  * value, the same operators are proposed without it. Items are ranked by
  * group, then by whether their type is the one declared for the value being
  * written, then the document's own declarations before those of libraries.
+ *
+ * <p>Where a whole construct can be written and the line ends after the
+ * cursor, the clients that take snippets get it as a template, with a tab
+ * stop for each part to fill in:
+ * <ul>
+ * <li>a type where a declaration starts: {@code Boolean ${name} is ${value};},
+ *     for a class {@code Pump ${name} is ${new Pump};};</li>
+ * <li>{@code model}, {@code library}: {@code model ${Name} is { … };}, named
+ *     after the file;</li>
+ * <li>{@code class}: {@code class ${Name} is { … };}.</li>
+ * </ul>
  */
 final class CompletionEngine {
 
@@ -87,6 +98,15 @@ final class CompletionEngine {
         new Form("when", "when … then …", "when", "$event", "then", "$value"),
         new Form("new", "new … …", "new", "$Type", "$value"));
 
+    /** The keywords that start a model, a library or a class, inserted as a template with a body. */
+    private static final List<String> BLOCK_KEYWORDS = Arrays.asList("model", "library", "class");
+    /** The name in a template where nothing better is known. */
+    static final String DEFAULT_ROOT_NAME = "Name";
+    /** The name of a variable in a declaration template. */
+    static final String VARIABLE_NAME = "name";
+    /** The value of a variable in a declaration template, if its type is not a class. */
+    static final String VALUE = "value";
+
     // Groups, in the order they are listed.
     private static final int LEFT_OPERAND_OPERATOR = 0;
     private static final int OPERATOR = 1;
@@ -100,15 +120,18 @@ final class CompletionEngine {
     private final Range range;
     /** The documentation of the items, by the id in their data, for completionItem/resolve. */
     private final Map<String, String> documentation;
+    /** The name a model or library template proposes. */
+    private final String rootName;
     private final List<CompletionItem> items = new ArrayList<>();
 
     private CompletionEngine(ParsedDocument document, CompletionContext context, ClientSupport support,
-                             Map<String, String> documentation) {
+                             Map<String, String> documentation, String rootName) {
         this.document = document;
         this.context = context;
         this.support = support;
         this.range = context.range(document);
         this.documentation = documentation;
+        this.rootName = rootName == null ? DEFAULT_ROOT_NAME : rootName;
     }
 
     /**
@@ -127,8 +150,19 @@ final class CompletionEngine {
      */
     static List<CompletionItem> complete(ParsedDocument document, Position position, ScopeSnapshot scope,
                                          List<Root> roots, ClientSupport support, Map<String, String> documentation) {
+        return complete(document, position, scope, roots, support, documentation, null);
+    }
+
+    /**
+     * As {@link #complete(ParsedDocument, Position, ScopeSnapshot, List, ClientSupport, Map)},
+     * with the name a model or library template proposes, e.g. that of the
+     * file; null for {@link #DEFAULT_ROOT_NAME}.
+     */
+    static List<CompletionItem> complete(ParsedDocument document, Position position, ScopeSnapshot scope,
+                                         List<Root> roots, ClientSupport support, Map<String, String> documentation,
+                                         String rootName) {
         CompletionContext context = CompletionContext.at(document, position);
-        CompletionEngine engine = new CompletionEngine(document, context, support, documentation);
+        CompletionEngine engine = new CompletionEngine(document, context, support, documentation, rootName);
         engine.collect(scope, roots);
         return engine.items;
     }
@@ -163,7 +197,9 @@ final class CompletionEngine {
                 break;
             case TYPE:
                 for (ScopeSnapshot.Declaration type : scope.types) {
-                    declaration(type, CompletionItemKind.Class);
+                    CompletionItem item = declaration(type, CompletionItemKind.Class);
+                    // The types in scope are classes: an object is made with new.
+                    if (templates() && context.declaration) declarationTemplate(item, type.name, "new " + type.name);
                     covered.add(type.name);
                 }
                 break;
@@ -231,7 +267,7 @@ final class CompletionEngine {
     // Values, types, built-in forms, keywords
     // ---------------------------------------------------------------------
 
-    private void declaration(ScopeSnapshot.Declaration declaration, CompletionItemKind kind) {
+    private CompletionItem declaration(ScopeSnapshot.Declaration declaration, CompletionItemKind kind) {
         CompletionItem item = new CompletionItem(declaration.name);
         item.setKind(kind);
         item.setTextEdit(Either.forLeft(new TextEdit(range, declaration.name)));
@@ -240,6 +276,7 @@ final class CompletionEngine {
         String signature = declaration.type == null ? "class " + declaration.name : declaration.type + " " + declaration.name;
         document(item, "```crml\n" + signature + "\n```", declaration.source);
         items.add(item);
+        return item;
     }
 
     private void constant(String value, String type) {
@@ -302,14 +339,66 @@ final class CompletionEngine {
         items.add(item);
     }
 
-    /** The keywords the grammar allows, but those an item of its own already proposes. */
+    /**
+     * The keywords the grammar allows, but those an item of its own already
+     * proposes; as a template if they start one: a built-in type where a
+     * declaration starts, {@code model}, {@code library}, {@code class}.
+     */
     private void keywords(Set<String> covered) {
         for (CompletionItem keyword : KeywordCompletion.at(document, document.positions.positionOfOffset(context.end))) {
-            if (covered.contains(keyword.getLabel())) continue;
-            keyword.setTextEdit(Either.forLeft(new TextEdit(range, keyword.getLabel())));
+            String word = keyword.getLabel();
+            if (covered.contains(word)) continue;
+            keyword.setTextEdit(Either.forLeft(new TextEdit(range, word)));
             rank(keyword, KEYWORD, null, true);
+            if (templates()) {
+                if (keyword.getKind() == CompletionItemKind.Class && context.declaration) {
+                    declarationTemplate(keyword, word, VALUE);
+                } else if (BLOCK_KEYWORDS.contains(word)) {
+                    blockTemplate(keyword, word, "class".equals(word) ? DEFAULT_ROOT_NAME : rootName);
+                }
+            }
             items.add(keyword);
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Templates
+    // ---------------------------------------------------------------------
+
+    /** True if templates can be inserted: the client takes snippets, and nothing follows on the line. */
+    private boolean templates() {
+        return support.snippets && context.lineEnds && !context.quoted();
+    }
+
+    /** Makes the item of a type insert a declaration of that type: {@code Boolean ${name} is ${value};}. */
+    private void declarationTemplate(CompletionItem item, String type, String value) {
+        String snippet = escape(type) + " ${1:" + VARIABLE_NAME + "} is ${2:" + escape(value) + "};$0";
+        String shown = type + " " + VARIABLE_NAME + " is " + value + ";";
+        template(item, snippet, " … is …;", shown);
+    }
+
+    /** Makes the item of a keyword insert the block it starts: {@code model ${Name} is { … };}. */
+    private void blockTemplate(CompletionItem item, String keyword, String name) {
+        String snippet = keyword + " ${1:" + escape(name) + "} is {\n\t$0\n};";
+        String shown = keyword + " " + name + " is {\n  …\n};";
+        item.setKind(CompletionItemKind.Snippet);
+        template(item, snippet, " … is { … };", shown);
+    }
+
+    /**
+     * Inserts the snippet; the label stays, so items are still chosen by
+     * type or keyword, and the shape of the template follows it.
+     */
+    private void template(CompletionItem item, String snippet, String shape, String shown) {
+        item.setInsertTextFormat(InsertTextFormat.Snippet);
+        item.setTextEdit(Either.forLeft(new TextEdit(range, snippet)));
+        if (support.labelDetails) {
+            CompletionItemLabelDetails details = item.getLabelDetails() == null
+                ? new CompletionItemLabelDetails() : item.getLabelDetails();
+            details.setDetail(shape);
+            item.setLabelDetails(details);
+        }
+        item.setDetail(shown);
     }
 
     // ---------------------------------------------------------------------

@@ -219,6 +219,86 @@ class CompletionTest {
         }
     }
 
+    // ── Templates ────────────────────────────────────────────
+
+    @Test
+    void startsAModelOrLibraryNamedAfterTheFile() {
+        List<CompletionItem> items = complete("|");
+        assertTemplate("model ${1:Completion} is {\n\t$0\n};", " … is { … };", item(items, "model"));
+        assertTemplate("library ${1:Completion} is {\n\t$0\n};", " … is { … };", item(items, "library"));
+        assertEquals("package", edit(item(items, "package")).getNewText(), "no template for package");
+        // Replacing what is typed.
+        TextEdit model = edit(item(complete("mod|"), "model"));
+        assertEquals(new Range(new Position(0, 0), new Position(0, 3)), model.getRange());
+    }
+
+    @Test
+    void declaresAVariableOfTheTypeChosen() {
+        List<CompletionItem> items = complete("model M is {\n  |\n};");
+        assertTemplate("Boolean ${1:name} is ${2:value};$0", " … is …;", item(items, "Boolean"));
+        assertTemplate("Real ${1:name} is ${2:value};$0", " … is …;", item(items, "Real"));
+        assertEquals("Boolean name is value;", item(items, "Boolean").getDetail());
+        assertEquals(CompletionItemKind.Class, item(items, "Boolean").getKind(), "still chosen as a type");
+    }
+
+    @Test
+    void declaresAnObjectOfAClassWithItsConstructor() {
+        CompletionItem pump = item(complete("model M is {\n  class Pump is { Real v is external; };\n  |\n};"), "Pump");
+        assertTemplate("Pump ${1:name} is ${2:new Pump};$0", " … is …;", pump);
+        assertEquals(CompletionItemKind.Class, pump.getKind());
+    }
+
+    @Test
+    void startsAClass() {
+        assertTemplate("class ${1:Name} is {\n\t$0\n};", " … is { … };", item(complete("model M is {\n  |\n};"), "class"));
+    }
+
+    @Test
+    void declaresVariablesInClassesAndAfterConstantToo() {
+        assertTemplate("Boolean ${1:name} is ${2:value};$0", " … is …;",
+            item(complete("model M is {\n  class Pump is {\n    |\n  };\n};"), "Boolean"));
+        assertTemplate("Boolean ${1:name} is ${2:value};$0", " … is …;",
+            item(complete("model M is {\n  constant |\n};"), "Boolean"));
+    }
+
+    @Test
+    void insertsOnlyTheTypeWhereNoDeclarationStarts() {
+        // The type of an operator: a built-in type, a class.
+        List<CompletionItem> items = complete("library L is {\n  class Pump is { Real v is external; };\n  Operator [ |");
+        assertEquals("Boolean", edit(item(items, "Boolean")).getNewText());
+        assertFalse(InsertTextFormat.Snippet.equals(item(items, "Boolean").getInsertTextFormat()));
+        assertEquals("Pump", edit(item(items, "Pump")).getNewText());
+    }
+
+    @Test
+    void insertsOnlyTheWordWhenTheLineGoesOn() {
+        assertEquals("Boolean", edit(item(complete("model M is {\n  Boo| b is external;\n};"), "Boolean")).getNewText());
+        assertEquals("class", edit(item(complete("model M is {\n  | Pump is {};\n};"), "class")).getNewText());
+    }
+
+    @Test
+    void insertsTheWordForClientsWithoutSnippets() {
+        CompletionEngine.ClientSupport plain = new CompletionEngine.ClientSupport(false, false, false);
+        assertEquals("Boolean", edit(item(complete("model M is {\n  |\n};", plain), "Boolean")).getNewText());
+        assertEquals("model", edit(item(complete("|", plain), "model")).getNewText());
+    }
+
+    @Test
+    void namesTheRootAfterTheFileIfItCan() {
+        assertEquals("Speed", Analyzer.rootName("file:///work/Speed.crml"));
+        assertEquals(null, Analyzer.rootName("file:///work/My%20Speed.crml"));
+        assertEquals(null, Analyzer.rootName("untitled:Untitled-1"));
+        assertEquals("library ${1:Name} is {\n\t$0\n};",
+            edit(item(CompletionEngine.complete(ParsedDocument.parse(""), new Position(0, 0), ScopeSnapshot.EMPTY,
+                List.of(), CompletionEngine.ClientSupport.FULL, new HashMap<>(), null), "library")).getNewText());
+    }
+
+    private static void assertTemplate(String snippet, String shape, CompletionItem item) {
+        assertEquals(snippet, edit(item).getNewText());
+        assertEquals(InsertTextFormat.Snippet, item.getInsertTextFormat());
+        assertEquals(shape, item.getLabelDetails().getDetail());
+    }
+
     // ── Client support and documentation ────────────────────
 
     @Test
