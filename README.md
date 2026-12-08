@@ -36,9 +36,10 @@ registry accepts only a **classic** personal access token.
 Without them, Gradle warns at the start of every build and fails when it first
 needs a CRML package.
 
-In GitHub Actions, the workflow uses the secret `CRML_PACKAGES_TOKEN` if it is
-set, and the run's own token otherwise; the latter can read the packages of
-PELAB-LiU/CRML only while they are public.
+In GitHub Actions, the workflows use the secret `CRML_PACKAGES_TOKEN` if it is
+set, and the run's own token otherwise; the latter can read the packages (and,
+for the *Elephant* workflow, the repository) of PELAB-LiU/CRML only while they
+are public.
 
 ## Building
 
@@ -87,9 +88,19 @@ and the extension always read CRML the same way.
 
 To move to a new compiler release, change `crmlVersion`, or try one first with
 `./gradlew build -PcrmlVersion=<version>`. The compiler's releases are the
-`maven-<version>` tags of PELAB-LiU/CRML; its branches publish snapshots such
-as `0.0.2
--elephant-SNAPSHOT`.
+`maven-<version>` tags of PELAB-LiU/CRML; its branches publish snapshots named
+after the next release, such as `0.0.1-elephant-SNAPSHOT` while there is no
+release yet (`0.0.2-elephant-SNAPSHOT` after `maven-0.0.1`).
+
+A snapshot changes with every push to its branch, and Gradle checks for a newer
+one once a day, so the build can break without a change here. The server needs
+the elephant branch from 2026-12-03 on (commit `dfd71a4`: the type inference
+of the object model as derived features, and the new `type … is …` syntax);
+older snapshots no longer compile it. `./gradlew build --refresh-dependencies`
+fetches the latest snapshot. The *Elephant* workflow
+([.github/workflows/elephant.yml](.github/workflows/elephant.yml)) builds and
+tests the server against the head of elephant every day, so a compiler change
+that breaks it shows up there first.
 
 ## License
 

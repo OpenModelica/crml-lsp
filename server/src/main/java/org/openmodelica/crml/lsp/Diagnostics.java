@@ -5,12 +5,18 @@ import java.util.List;
 import java.util.Set;
 
 import org.antlr.v4.runtime.Token;
-import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.EObject;
 import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.DiagnosticSeverity;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
 import org.openmodelica.crml.language.workspace.CrmlDiagnostic;
+import org.openmodelica.crml.language.workspace.CrmlResource;
+import org.openmodelica.crml.language.workspace.CrmlWorkspace;
+import org.openmodelica.crml.language.workspace.SourceMap;
+import org.openmodelica.crml.model.metamodel.CRMLPackage;
+import org.openmodelica.crml.model.metamodel.NamedEntity;
+import org.openmodelica.crml.model.metamodel.VariableReference;
 import org.openmodelica.crml.language.workspace.CrmlDiagnostic.Kind;
 
 /** Turns what the parser and the CRML front end found into LSP diagnostics. */
@@ -33,14 +39,18 @@ public final class Diagnostics {
     }
 
     /**
-     * The problems in the validation result of a document, without syntax
-     * errors (see {@link #syntax}). Each is at the token it was reported at;
-     * one without a position, like those of the validation rules, is at the
-     * name of the model.
+     * The problems of a document that {@link CrmlWorkspace#validate(CrmlResource)}
+     * has just validated, without syntax errors (see {@link #syntax}): what
+     * loading and the stages reported, and the findings of validation, each
+     * at the token of the object it is about; one without a position is at
+     * the name of the model.
      */
-    public static List<Diagnostic> of(org.eclipse.emf.common.util.Diagnostic validation, ParsedDocument document) {
+    public static List<Diagnostic> of(CrmlResource resource, ParsedDocument document) {
         List<Diagnostic> diagnostics = new ArrayList<>();
-        collect(validation, document, diagnostics);
+        for (CrmlDiagnostic problem : resource.getDiagnostics()) {
+            Diagnostic converted = convert(problem, resource, document);
+            if (converted != null) diagnostics.add(converted);
+        }
         return withoutFollowOnErrors(diagnostics);
     }
 
@@ -64,30 +74,10 @@ public final class Diagnostics {
         return diagnostics;
     }
 
-    private static void collect(org.eclipse.emf.common.util.Diagnostic diagnostic, ParsedDocument document,
-                                List<Diagnostic> into) {
-        if (!diagnostic.getChildren().isEmpty()) {
-            for (org.eclipse.emf.common.util.Diagnostic child : diagnostic.getChildren()) collect(child, document, into);
-            return;
-        }
-        if (diagnostic.getSeverity() == org.eclipse.emf.common.util.Diagnostic.OK) return;
-        Diagnostic converted = convert(diagnostic, document);
-        if (converted != null) into.add(converted);
-    }
-
-    private static Diagnostic convert(org.eclipse.emf.common.util.Diagnostic diagnostic, ParsedDocument document) {
-        Object reported = diagnostic.getData().isEmpty() ? null : diagnostic.getData().get(0);
-        if (!(reported instanceof Resource.Diagnostic)) {
-            // A validation rule: about an object of the model, which keeps no position.
-            return new Diagnostic(nameRange(document), diagnostic.getMessage(), severity(diagnostic), SOURCE);
-        }
-        Resource.Diagnostic problem = (Resource.Diagnostic) reported;
-        Range range = at(document, problem.getLine(), problem.getColumn());
-        if (!(problem instanceof CrmlDiagnostic)) {
-            return new Diagnostic(range, problem.getMessage(), severity(diagnostic), SOURCE);
-        }
-        CrmlDiagnostic crml = (CrmlDiagnostic) problem;
+    private static Diagnostic convert(CrmlDiagnostic crml, CrmlResource resource, ParsedDocument document) {
         if (crml.getKind() == Kind.SYNTAX) return null; // reported by syntax(), with exact ranges
+        Range range = subjectRange(crml, resource, document);
+        if (range == null) range = at(document, crml.getLine(), crml.getColumn());
         Diagnostic converted;
         if (crml.getCause() != null) {
             // The front end failed with an exception rather than reporting a problem.
@@ -97,22 +87,51 @@ public final class Diagnostics {
                     + where(cause) + "). This is likely a CRML compiler bug; the model may still be valid.",
                 DiagnosticSeverity.Warning, SOURCE);
         } else {
-            converted = new Diagnostic(range, crml.getMessage(), severity(diagnostic), SOURCE);
+            converted = new Diagnostic(range, crml.getMessage(), severity(crml), SOURCE);
         }
         converted.setCode(crml.getKind().name());
         return converted;
     }
 
-    private static DiagnosticSeverity severity(org.eclipse.emf.common.util.Diagnostic diagnostic) {
+    private static DiagnosticSeverity severity(CrmlDiagnostic diagnostic) {
         switch (diagnostic.getSeverity()) {
-            case org.eclipse.emf.common.util.Diagnostic.ERROR:
-            case org.eclipse.emf.common.util.Diagnostic.CANCEL:
+            case ERROR:
                 return DiagnosticSeverity.Error;
-            case org.eclipse.emf.common.util.Diagnostic.WARNING:
+            case WARNING:
                 return DiagnosticSeverity.Warning;
             default:
                 return DiagnosticSeverity.Information;
         }
+    }
+
+    /**
+     * Where the object a finding of validation is about is in the text, for
+     * the finding's range; null if the finding has none, or it is not traced
+     * in this document. The whole object, e.g. a constructor call
+     * {@code new Pump (cav is false)}, but:
+     * <ul>
+     * <li>a name or a path, for its reference: the name, the first segment;
+     *     a member segment is an object of its own;</li>
+     * <li>a declaration: its name;</li>
+     * <li>the model or library: its name.</li>
+     * </ul>
+     */
+    private static Range subjectRange(CrmlDiagnostic crml, CrmlResource resource, ParsedDocument document) {
+        Object subject = crml.getData().isEmpty() ? null : crml.getData().get(0);
+        Object feature = crml.getData().size() > 1 ? crml.getData().get(1) : null;
+        SourceMap map = resource.getSourceMap();
+        if (!(subject instanceof EObject) || map == null || ((EObject) subject).eResource() != resource) return null;
+        EObject object = (EObject) subject;
+        if (object == resource.getRoot()) return nameRange(document);
+        if (object instanceof VariableReference && feature == CRMLPackage.Literals.VARIABLE_REFERENCE__VARIABLE) {
+            Token name = map.start(object);
+            return SourceRanges.range(document, name, name);
+        }
+        if (object instanceof NamedEntity) {
+            Token name = SourceRanges.nameToken(document, map, (NamedEntity) object);
+            if (name != null) return SourceRanges.range(document, name, name);
+        }
+        return SourceRanges.of(document, map, object);
     }
 
     /**

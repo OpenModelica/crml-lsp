@@ -110,6 +110,9 @@ class TranslationTest {
                 assertFalse(error instanceof CrmlDiagnostic
                     && ((CrmlDiagnostic) error).getKind() == CrmlDiagnostic.Kind.TRANSLATION, error.getMessage());
             }
+            for (CrmlDiagnostic diagnostic : library.getDiagnostics()) {
+                assertFalse(diagnostic.getKind() == CrmlDiagnostic.Kind.TRANSLATION, diagnostic.getMessage());
+            }
         }
     }
 

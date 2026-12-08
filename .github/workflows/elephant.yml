@@ -1,0 +1,74 @@
+name: Elephant
+
+# Builds and tests the language server against the head of the elephant branch
+# of PELAB-LiU/CRML, built from its sources, to find out early when a compiler
+# change breaks the server.
+#
+# The regular build (build.yml) uses the CRML packages of crmlVersion. Until
+# the compiler has a release (a maven-<version> tag there), that version is
+# the snapshot 0.0.1-elephant-SNAPSHOT, which every push to elephant
+# publishes again and which Gradle picks up within a day. A failure here is
+# then a failure of the regular build soon after.
+#
+# The checkout of PELAB-LiU/CRML uses the secret CRML_PACKAGES_TOKEN if it is
+# set, and the run's own token otherwise; the latter can read the repository
+# only while it is public.
+#
+# Runs every day, and when started by hand, optionally for another branch or
+# commit of PELAB-LiU/CRML.
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit of PELAB-LiU/CRML'
+        required: false
+        default: 'elephant'
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      checks: write
+
+    steps:
+    - uses: actions/checkout@v7
+
+    # In CRML/, where settings.gradle.kts looks for a checkout: crml-language,
+    # crml-model and crml-compiler are then built from its sources, and no
+    # GitHub Packages credentials are needed.
+    - name: check out PELAB-LiU/CRML
+      uses: actions/checkout@v7
+      with:
+        repository: PELAB-LiU/CRML
+        ref: ${{ inputs.ref || 'elephant' }}
+        path: CRML
+        token: ${{ secrets.CRML_PACKAGES_TOKEN || github.token }}
+
+    - name: CRML commit
+      run: git -C CRML log -1 --format='%H %ad %s' --date=iso
+
+    - uses: actions/setup-java@v6
+      with:
+          distribution: 'temurin'
+          java-version: '17'
+    - uses: gradle/actions/setup-gradle@v6
+      with:
+          cache-read-only: true
+
+    - name: build and test the language server
+      run: ./gradlew build
+
+    - name: publish the test report
+      uses: mikepenz/action-junit-report@v6
+      if: always()
+      with:
+        report_paths: 'server/build/test-results/test/TEST-*.xml'
+        check_name: "Tests against PELAB-LiU/CRML ${{ inputs.ref || 'elephant' }}"

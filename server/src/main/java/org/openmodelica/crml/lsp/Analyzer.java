@@ -25,8 +25,9 @@ import org.openmodelica.crml.language.workspace.CrmlResource;
 import org.openmodelica.crml.language.workspace.CrmlWorkspace;
 import org.openmodelica.crml.language.workspace.RootHeader;
 import org.openmodelica.crml.language.workspace.SourceMap;
-import org.openmodelica.crml.compiler.crmlcv2.OMCv2;
+import org.openmodelica.crml.compiler.crmlcv2.TransformationContext;
 import org.openmodelica.crml.compiler.crmlcv2.TranslationResult;
+import org.openmodelica.crml.compiler.crmlcv2.templates.Transformer;
 import org.openmodelica.crml.model.metamodel.Model;
 
 /**
@@ -88,7 +89,8 @@ public final class Analyzer {
         }
         workspace.resolve();
         if (resource.getRoot() != null) lastScopes.put(uri, ScopeSnapshot.at(resource.getRoot()));
-        return Diagnostics.of(workspace.validate(resource), document);
+        workspace.validate(resource);
+        return Diagnostics.of(resource, document);
     }
 
     /**
@@ -137,7 +139,8 @@ public final class Analyzer {
         workspace.resolve();
         EObject root = resource.getRoot();
         if (root != null) lastScopes.put(uri, ScopeSnapshot.at(root));
-        List<Diagnostic> diagnostics = Diagnostics.of(workspace.validate(resource), document);
+        workspace.validate(resource);
+        List<Diagnostic> diagnostics = Diagnostics.of(resource, document);
         if (diagnostics.stream().anyMatch(d -> d.getSeverity() == DiagnosticSeverity.Error)) {
             return new Translations.Outcome(Translations.Result.refused(
                 "The model has errors; fix them first."), diagnostics);
@@ -151,12 +154,15 @@ public final class Analyzer {
 
         TranslationResult translation;
         try {
-            translation = new OMCv2().translateModel((Model) root);
+            // As OMCv2.translateModel, but without recording the errors on the
+            // resources the dropped objects come from (TRANSLATION diagnostics):
+            // they are reported with the translation, and would stay with the
+            // libraries, which are not reloaded.
+            TransformationContext translated = new Transformer().transform((Model) root);
+            translation = new TranslationResult(translated.target(), translated.trace(), translated.diagnostics());
         } catch (RuntimeException | StackOverflowError e) {
             return new Translations.Outcome(Translations.Result.refused("The translation failed: " + e
                 + ". This is likely a CRML compiler bug."), diagnostics);
-        } finally {
-            forgetTranslationErrors();
         }
         Translations.Result result = new Translations.Result();
         result.translated = true;
@@ -176,18 +182,6 @@ public final class Analyzer {
         }
         diagnostics.addAll(Translations.diagnostics(translation.diagnostics(), resource, document));
         return new Translations.Outcome(result, diagnostics);
-    }
-
-    /**
-     * Removes the errors the translation recorded on the resources, the
-     * libraries' included: they are reported with the translation, and would
-     * otherwise stay with resources that are not reloaded.
-     */
-    private void forgetTranslationErrors() {
-        for (CrmlResource resource : workspace.resources()) {
-            resource.getErrors().removeIf(error -> error instanceof CrmlDiagnostic
-                && ((CrmlDiagnostic) error).getKind() == CrmlDiagnostic.Kind.TRANSLATION);
-        }
     }
 
     /**

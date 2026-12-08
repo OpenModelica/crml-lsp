@@ -71,13 +71,12 @@ public final class DocumentSymbols {
             }
             into.add(symbol);
         } else if (element instanceof TypeElementContext) {
+            // type Speed is Real (SIUnit = "m/s") [v];: a type has no members,
+            // only the type it is based on and the parameters of its unit.
             Type_defContext type = ((TypeElementContext) element).type_def();
-            DocumentSymbol symbol = symbol(type, type.id().isEmpty() ? null : type.id(0), null, SymbolKind.Struct, "type");
-            if (symbol == null) return;
-            for (Class_var_defContext member : type.class_var_def()) {
-                classMember(member, symbol.getChildren());
-            }
-            into.add(symbol);
+            String base = type.id().size() > 1 && present(type.id(1).getStart()) ? type.id(1).getText() : null;
+            add(into, symbol(type, type.id().isEmpty() ? null : type.id(0), null, SymbolKind.Struct,
+                base == null ? "type" : "type is " + base));
         } else if (element instanceof VaraibleElementContext) {
             add(into, variable(((VaraibleElementContext) element).var_def(), false));
         } else if (element instanceof OperatorElementContext) {

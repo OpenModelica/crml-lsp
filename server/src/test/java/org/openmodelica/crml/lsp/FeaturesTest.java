@@ -2,6 +2,7 @@ package org.openmodelica.crml.lsp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -62,6 +63,20 @@ class FeaturesTest {
     }
 
     @Test
+    void outlinesTypesWithTheTypeTheyAreBasedOn() {
+        String text = "library U is {\n  type Pressure is Quantity (SIUnit = \"Pa\");\n"
+            + "  type PressureBar is Pressure (userUnit = \"bar\", rate = 1.e5, offset = 0) alias bar;\n};";
+        ParsedDocument document = ParsedDocument.parse(text);
+        assertEquals(List.of(), document.errors.stream().map(e -> e.message).collect(Collectors.toList()));
+        List<DocumentSymbol> symbols = DocumentSymbols.of(document);
+        assertEquals(List.of(
+            "Package U (library)",
+            "  Struct Pressure (type is Quantity)",
+            "  Struct PressureBar (type is Pressure)"), render(symbols, ""));
+        assertEquals(new Range(new Position(1, 7), new Position(1, 15)), symbols.get(0).getChildren().get(0).getSelectionRange());
+    }
+
+    @Test
     void outlinesWhatItCanWhileTheDocumentHasErrors() {
         String text = "model M is {\n  Boolean a is true;\n  Boolean b is ;\n  Real c is 1.0;\n};";
         List<String> outline = render(DocumentSymbols.of(ParsedDocument.parse(text)), "");
@@ -103,6 +118,25 @@ class FeaturesTest {
         assertEquals("Unresolved reference 'c' (VariableReference.variable)", diagnostics.get(0).getMessage().getLeft());
         assertEquals("UNRESOLVED_REFERENCE", diagnostics.get(0).getCode().getLeft());
         assertEquals(new Range(new Position(1, 15), new Position(1, 16)), diagnostics.get(0).getRange());
+    }
+
+    @Test
+    void reportsAProblemWithAConstructorOnTheWholeCall() {
+        List<Diagnostic> diagnostics = diagnose(MEMBERS);
+        assertEquals(1, diagnostics.size(), diagnostics.toString());
+        assertEquals(DiagnosticSeverity.Warning, diagnostics.get(0).getSeverity());
+        assertTrue(diagnostics.get(0).getMessage().getLeft().startsWith("The object of class Pump has no value for inlet"),
+            diagnostics.toString());
+        assertEquals(range(8, 13, 8, 36), diagnostics.get(0).getRange()); // new Pump (cav is false)
+    }
+
+    @Test
+    void reportsAnUnresolvedMemberOnItsSegment() {
+        List<Diagnostic> diagnostics = diagnose(MEMBERS.replace("p1.inlet.open", "p1.outlet.open"));
+        assertEquals(1, diagnostics.stream().filter(d -> d.getSeverity() == DiagnosticSeverity.Error).count(),
+            diagnostics.toString());
+        Diagnostic error = diagnostics.stream().filter(d -> d.getSeverity() == DiagnosticSeverity.Error).findFirst().get();
+        assertEquals(range(9, 18, 9, 24), error.getRange(), error.toString()); // outlet
     }
 
     @Test
@@ -233,12 +267,82 @@ class FeaturesTest {
         assertEquals(null, hover(SPEED, 4, 19)); // the blank between v and >
     }
 
+    static final String MEMBERS = String.join("\n",
+        "model Members is {",
+        "  class Valve is {",
+        "    Boolean open is external;",
+        "  };",
+        "  class Pump is {",
+        "    Boolean cav is external;",
+        "    Valve inlet;",
+        "  };",
+        "  Pump p1 is new Pump (cav is false);",
+        "  Boolean r is p1.inlet.open;",
+        "  // Pressures, in pascals.",
+        "  type Pressure is Quantity (SIUnit = \"Pa\");",
+        "};");
+
+    @Test
+    void showsEachSegmentOfAPathOnItsOwn() {
+        assertHover("```crml\nPump p1\n```", range(9, 15, 9, 17), hoverAt(MEMBERS, 9, 16)); // p1
+        assertHover("```crml\nValve inlet\n```\n\nMember of class Pump", range(9, 18, 9, 23), hoverAt(MEMBERS, 9, 20)); // inlet
+        assertHover("```crml\nBoolean open\n```\n\nMember of class Valve", range(9, 24, 9, 28), hoverAt(MEMBERS, 9, 26)); // open
+        assertEquals(null, hoverAt(MEMBERS, 9, 17)); // the dot between p1 and inlet
+    }
+
+    @Test
+    void showsThatAPathThroughASetIsASet() {
+        String text = String.join("\n",
+            "model Plant is {",
+            "  class Pump is {",
+            "    Boolean cav is external;",
+            "  };",
+            "  class Station is {",
+            "    Pump {} pumps is external;",
+            "  };",
+            "  Station s is external;",
+            "  Boolean {} c is s.pumps.cav;",
+            "};");
+        assertHover("```crml\nBoolean cav\n```\n\nMember of class Pump\n\nThe path is a set: `Boolean {}`",
+            range(8, 26, 8, 29), hoverAt(text, 8, 27)); // cav
+    }
+
+    @Test
+    void showsATypeDeclarationWithoutTheModelAroundIt() {
+        assertHover("```crml\ntype Pressure is Quantity (SIUnit = \"Pa\")\n```\n\nPressures, in pascals.",
+            range(11, 2, 11, 44), hoverAt(MEMBERS, 11, 9)); // Pressure
+        assertHover("```crml\nSIUnit = \"Pa\"\n```\n\nParameter of type Pressure",
+            range(11, 29, 11, 42), hoverAt(MEMBERS, 11, 31)); // SIUnit
+    }
+
+    @Test
+    void showsTheModelAtItsNameOnly() {
+        assertHover("```crml\nmodel Members\n```", range(0, 6, 0, 13), hoverAt(MEMBERS, 0, 8));
+        assertEquals(null, hoverAt(MEMBERS, 0, 17)); // {
+        assertEquals(null, hoverAt(MEMBERS, 3, 3)); // ; of class Valve
+    }
+
+    private static void assertHover(String text, Range range, Hover hover) {
+        assertNotNull(hover, "no hover");
+        assertEquals(text, hover.getContents().getRight().getValue());
+        assertEquals(range, hover.getRange());
+    }
+
+    private static Range range(int startLine, int startCharacter, int endLine, int endCharacter) {
+        return new Range(new Position(startLine, startCharacter), new Position(endLine, endCharacter));
+    }
+
     /** The hover text at a line and character of a text, or null. */
     private static String hover(String text, int line, int character) {
+        Hover hover = hoverAt(text, line, character);
+        return hover == null ? null : hover.getContents().getRight().getValue();
+    }
+
+    /** The hover at a line and character of a text, or null. */
+    private static Hover hoverAt(String text, int line, int character) {
         String uri = "file:///test/Document.crml";
         try {
-            Hover hover = ANALYZER.hover(uri, ParsedDocument.parse(text), new Position(line, character), true);
-            return hover == null ? null : hover.getContents().getRight().getValue();
+            return ANALYZER.hover(uri, ParsedDocument.parse(text), new Position(line, character), true);
         } finally {
             ANALYZER.close(uri);
         }
