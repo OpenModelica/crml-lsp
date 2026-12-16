@@ -97,14 +97,14 @@
       "editor/title/run": [
         {
           "command": "crml.translateToModelica",
-          "when": "resourceLangId == crml && resource not in crml.untranslatableFiles",
+          "when": "resourceLangId == crml && resource not in crml.untranslatableFiles && resourcePath not in crml.untranslatableFiles",
           "group": "navigation"
         }
       ],
       "editor/context": [
         {
           "command": "crml.translateToModelica",
-          "when": "resourceLangId == crml && resource not in crml.untranslatableFiles",
+          "when": "resourceLangId == crml && resource not in crml.untranslatableFiles && resourcePath not in crml.untranslatableFiles",
           "group": "1_crml"
         },
         {
@@ -116,7 +116,7 @@
       "explorer/context": [
         {
           "command": "crml.translateToModelica",
-          "when": "resourceExtname == .crml && resource not in crml.untranslatableFiles",
+          "when": "resourceExtname == .crml && resource not in crml.untranslatableFiles && resourcePath not in crml.untranslatableFiles",
           "group": "navigation@90"
         },
         {
@@ -128,7 +128,7 @@
       "commandPalette": [
         {
           "command": "crml.translateToModelica",
-          "when": "editorLangId == crml && resource not in crml.untranslatableFiles"
+          "when": "editorLangId == crml && resource not in crml.untranslatableFiles && resourcePath not in crml.untranslatableFiles"
         },
         {
           "command": "crml.exportExternals",

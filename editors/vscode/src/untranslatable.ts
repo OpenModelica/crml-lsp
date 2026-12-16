@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { definitionKind, untranslatable, UNTRANSLATABLE_FILES } from "./definitionKind.js";
+import { contextValues, definitionKind, untranslatable, UNTRANSLATABLE_FILES } from "./definitionKind.js";
 
 const decoder = new TextDecoder("utf-8");
 /** How long the list waits for more changes before it is given to VS Code, in milliseconds. */
@@ -12,13 +12,14 @@ const DELAY = 200;
  * workspace as they are on disk, followed by a file watcher.
  */
 export function trackUntranslatableFiles(context: vscode.ExtensionContext): void {
-    const files = new Set<string>();
+    /** The libraries and packages, by URI: the values their menus match them by. */
+    const files = new Map<string, string[]>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const publish = () => {
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => {
             timer = undefined;
-            void vscode.commands.executeCommand("setContext", UNTRANSLATABLE_FILES, [...files]);
+            void vscode.commands.executeCommand("setContext", UNTRANSLATABLE_FILES, [...files.values()].flat());
         }, DELAY);
     };
     context.subscriptions.push({ dispose: () => timer && clearTimeout(timer) });
@@ -27,7 +28,7 @@ export function trackUntranslatableFiles(context: vscode.ExtensionContext): void
         const key = uri.toString();
         const was = files.has(key);
         const is = text !== undefined && untranslatable(definitionKind(text));
-        if (is) files.add(key); else files.delete(key);
+        if (is) files.set(key, contextValues(uri)); else files.delete(key);
         if (was !== is) publish();
     };
     const isCrml = (uri: vscode.Uri) => uri.path.toLowerCase().endsWith(".crml");

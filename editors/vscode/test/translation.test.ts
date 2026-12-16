@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { UNTRANSLATABLE_FILES } from "../src/definitionKind.js";
+import { NOT_UNTRANSLATABLE, UNTRANSLATABLE_FILES } from "../src/definitionKind.js";
 import {
     EXPORT_EXTERNALS_COMMAND, externalsFileName, externalsMessage, ExternalsResult,
     modelicaFileName, needsRuntimeLibrary, outcomeMessage, outputFolder, TRANSLATE_COMMAND, TranslateResult,
@@ -60,7 +60,7 @@ test("offers the translation in the editor title, the context menus and the comm
     assert.equal(command.icon, "$(play)", "the play button of the editor title");
     const menus = manifest.contributes.menus;
     // Not for the libraries and packages, which only a model can be.
-    const notLibraries = ` && resource not in ${UNTRANSLATABLE_FILES}`;
+    const notLibraries = ` && ${NOT_UNTRANSLATABLE}`;
     assert.deepEqual(menus["editor/title/run"],
         [{ command: TRANSLATE_COMMAND, when: "resourceLangId == crml" + notLibraries, group: "navigation" }]);
     assert.equal(menus["explorer/context"][0].when, "resourceExtname == .crml" + notLibraries);
