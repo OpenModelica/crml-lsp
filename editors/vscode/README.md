@@ -69,7 +69,10 @@ Language support for CRML, the Common Requirement Modeling Language.
 - **Translate to Modelica**: the ▷ button of the editor title, *Translate to
   Modelica* above `model … is`, the context menus of the editor and of `.crml`
   files in the Explorer (also for several selected files), or *CRML: Translate
-  to Modelica* in the command palette.
+  to Modelica* in the command palette. Libraries and packages, which do not
+  translate, do not offer it: a file that starts with `library` or
+  `package` (after comments) is left out of these menus, as edited if it is
+  open, else as it is on disk.
   - `Name.crml` is translated as the CRML compiler's command line does, but
     with the bundled libraries and the files the model sees in scope, and
     with unsaved changes. `Name.mo` is written next to it, or to

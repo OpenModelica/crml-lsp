@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { UNTRANSLATABLE_FILES } from "../src/definitionKind.js";
 import {
     EXPORT_EXTERNALS_COMMAND, externalsFileName, externalsMessage, ExternalsResult,
     modelicaFileName, needsRuntimeLibrary, outcomeMessage, outputFolder, TRANSLATE_COMMAND, TranslateResult,
@@ -58,10 +59,18 @@ test("offers the translation in the editor title, the context menus and the comm
     assert.ok(command, "the command is declared");
     assert.equal(command.icon, "$(play)", "the play button of the editor title");
     const menus = manifest.contributes.menus;
-    assert.deepEqual(menus["editor/title/run"], [{ command: TRANSLATE_COMMAND, when: "resourceLangId == crml", group: "navigation" }]);
-    assert.equal(menus["explorer/context"][0].when, "resourceExtname == .crml");
-    assert.equal(menus["editor/context"][0].when, "resourceLangId == crml");
-    assert.equal(menus["commandPalette"][0].when, "editorLangId == crml");
+    // Not for the libraries and packages, which only a model can be.
+    const notLibraries = ` && resource not in ${UNTRANSLATABLE_FILES}`;
+    assert.deepEqual(menus["editor/title/run"],
+        [{ command: TRANSLATE_COMMAND, when: "resourceLangId == crml" + notLibraries, group: "navigation" }]);
+    assert.equal(menus["explorer/context"][0].when, "resourceExtname == .crml" + notLibraries);
+    assert.equal(menus["editor/context"][0].when, "resourceLangId == crml" + notLibraries);
+    assert.equal(menus["commandPalette"][0].when, "editorLangId == crml" + notLibraries);
+    // Exporting externals stays offered: libraries have externals too.
+    for (const menu of ["explorer/context", "editor/context", "commandPalette"]) {
+        const exportEntry = menus[menu].find((m: { command: string }) => m.command === EXPORT_EXTERNALS_COMMAND);
+        assert.ok(!exportEntry.when.includes(UNTRANSLATABLE_FILES), menu);
+    }
     for (const setting of ["crml.translation.outputFolder", "crml.translation.within"]) {
         assert.equal(manifest.contributes.configuration.properties[setting].default, "", setting);
     }
