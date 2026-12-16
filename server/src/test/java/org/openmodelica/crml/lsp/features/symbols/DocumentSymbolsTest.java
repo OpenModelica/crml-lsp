@@ -63,6 +63,67 @@ class DocumentSymbolsTest {
         assertTrue(outline.contains("  Variable c (Real)"), outline.toString());
     }
 
+    @Test
+    void leavesOutAMemberWhoseNameIsNotWrittenYet() {
+        // The parser leaves an id that matched nothing, whose start is the }.
+        String text = "library L is {\n  class K is {\n    Boolean\n  };\n};";
+        assertEquals(List.of("Package L (library)", "  Class K (class)"),
+            render(DocumentSymbols.of(ParsedDocument.parse(text)), ""));
+    }
+
+    /**
+     * VS Code rejects the whole outline if a symbol has an empty name, or a
+     * selection outside its range ("name must not be falsy"). Checked for
+     * every text on the way to complete ones: each cut after every
+     * character, alone and closed with a };.
+     */
+    @Test
+    void neverOutlinesASymbolTheClientRejects() {
+        String library = String.join("\n",
+            "library Parts is {",
+            "  // A valve.",
+            "  class Valve is {",
+            "    Boolean open is external;",
+            "    Real {} flows = external;",
+            "  } extends Part, Other (x is 1);",
+            "  type Pressure is Real (SIUnit = \"Pa\") alias p;",
+            "  Operator [ Boolean ] 'during' Boolean b = b;",
+            "  Operator [ Boolean ] Boolean a 'ensure' Boolean b = a and b;",
+            "  Operator [ Real ] twice(Real x) = 2 * x;",
+            "  Template b1 'implies' b2 = not b1 or b2;",
+            "  constant Integer n is 3;",
+            "};");
+        List<String> rejected = new ArrayList<>();
+        for (String text : List.of(library, Samples.SRI, Samples.MEMBERS)) {
+            for (int cut = 0; cut <= text.length(); cut++) {
+                String prefix = text.substring(0, cut);
+                for (String candidate : List.of(prefix, prefix + "\n};")) {
+                    check(DocumentSymbols.of(ParsedDocument.parse(candidate)), candidate, rejected);
+                }
+            }
+        }
+        assertEquals(List.of(), rejected.stream().limit(5).collect(Collectors.toList()));
+    }
+
+    private static void check(List<DocumentSymbol> symbols, String text, List<String> rejected) {
+        for (DocumentSymbol symbol : symbols) {
+            if (symbol.getName() == null || symbol.getName().isEmpty()) {
+                rejected.add("empty name in: " + text);
+            } else if (!contains(symbol.getRange(), symbol.getSelectionRange())) {
+                rejected.add("selection of " + symbol.getName() + " outside its range in: " + text);
+            }
+            check(symbol.getChildren(), text, rejected);
+        }
+    }
+
+    private static boolean contains(Range outer, Range inner) {
+        return !before(inner.getStart(), outer.getStart()) && !before(outer.getEnd(), inner.getEnd());
+    }
+
+    private static boolean before(Position a, Position b) {
+        return a.getLine() < b.getLine() || a.getLine() == b.getLine() && a.getCharacter() < b.getCharacter();
+    }
+
     private static List<String> render(List<DocumentSymbol> symbols, String indent) {
         List<String> lines = new ArrayList<>();
         for (DocumentSymbol symbol : symbols) {

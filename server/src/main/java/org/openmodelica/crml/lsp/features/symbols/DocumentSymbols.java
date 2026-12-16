@@ -75,9 +75,9 @@ public final class DocumentSymbols {
             // type Speed is Real (SIUnit = "m/s") [v];: a type has no members,
             // only the type it is based on and the parameters of its unit.
             Type_defContext type = ((TypeElementContext) element).type_def();
-            String base = type.id().size() > 1 && present(type.id(1).getStart()) ? type.id(1).getText() : null;
+            Token base = type.id().size() > 1 ? nameToken(type.id(1)) : null;
             add(into, symbol(type, type.id().isEmpty() ? null : type.id(0), null, SymbolKind.Struct,
-                base == null ? "type" : "type is " + base));
+                base == null ? "type" : "type is " + base.getText()));
         } else if (element instanceof VaraibleElementContext) {
             add(into, variable(((VaraibleElementContext) element).var_def(), false));
         } else if (element instanceof OperatorElementContext) {
@@ -148,7 +148,21 @@ public final class DocumentSymbols {
     }
 
     private static String nameOf(IdContext id) {
-        return id == null || !present(id.getStart()) ? "?" : id.getText();
+        Token name = nameToken(id);
+        return name == null ? "?" : name.getText();
+    }
+
+    /**
+     * The identifier of an id, or null if the text has none there: the
+     * parser invented it while recovering, or the id matched nothing, e.g. in
+     * an unfinished {@code Boolean} followed by {@code \}}. Such an id still
+     * has a start token, the one after it, but no text: a symbol named after
+     * it would have an empty name, which clients reject with the whole outline.
+     */
+    private static Token nameToken(IdContext id) {
+        if (id == null || id.IDENT() == null) return null;
+        Token token = id.IDENT().getSymbol();
+        return present(token) && !token.getText().isEmpty() ? token : null;
     }
 
     /**
@@ -172,10 +186,11 @@ public final class DocumentSymbols {
             selectionStart = nodeStart;
             selectionEnd = nodeEnd;
         } else {
-            if (id == null || !present(id.getStart())) return null;
-            name = id.getText();
-            selectionStart = id.getStart().getStartIndex();
-            selectionEnd = id.getStart().getStopIndex() + 1;
+            Token token = nameToken(id);
+            if (token == null) return null;
+            name = token.getText();
+            selectionStart = token.getStartIndex();
+            selectionEnd = token.getStopIndex() + 1;
         }
 
         DocumentSymbol symbol = new DocumentSymbol(name, kind,
