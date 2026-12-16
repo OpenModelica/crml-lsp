@@ -34,19 +34,58 @@ class CompletionTest {
     // ── Where a value starts ─────────────────────────────────
 
     @Test
-    void listsOperatorsWithALeftOperandFirstThenTheOthersThenValues() {
+    void listsTheCodeOfTheTypeDeclaredFirstThenConstructsThenWords() {
         List<CompletionItem> items = complete(HEAD + "  Boolean r is |\n};");
         List<String> labels = labels(items);
 
-        int ensure = labels.indexOf("P 'ensure' b");
-        int during = labels.indexOf("'during' b");
-        int value = labels.indexOf("b");
-        int keyword = labels.indexOf("not");
-        assertTrue(ensure >= 0 && during >= 0 && value >= 0 && keyword >= 0, labels::toString);
-        assertTrue(ensure < during && during < value && value < keyword, labels::toString);
+        int ensure = labels.indexOf("P 'ensure' b");       // the code, a Boolean, taking a left operand
+        int id = labels.indexOf("'id' b");                 // the code, a Boolean
+        int value = labels.indexOf("b");                   // the code, a Boolean value
+        int during = labels.indexOf("'during' b");         // the code, of another type
+        int periods = labels.indexOf("P");                 // the code, a value of another type
+        int form = labels.indexOf("if … then … else …");   // a construct of the language
+        int truth = labels.indexOf("true");                // a value of the language
+        int keyword = labels.indexOf("not");               // a keyword
+        List<Integer> order = List.of(ensure, id, value, during, periods, form, truth, keyword);
+        assertTrue(order.stream().allMatch(i -> i >= 0), labels::toString);
+        assertEquals(order.stream().sorted().collect(Collectors.toList()), order, labels::toString);
         assertEquals("${1:P} 'ensure' ${2:b}", edit(item(items, "P 'ensure' b")).getNewText());
         assertEquals("'during' ${1:b}", edit(item(items, "'during' b")).getNewText());
         assertEquals(InsertTextFormat.Snippet, item(items, "'during' b").getInsertTextFormat());
+    }
+
+    @Test
+    void listsTheCodeThenConstructsThenWordsThenTokensWhereADeclarationStarts() {
+        List<String> labels = labels(complete("model M is {\n  class Pump is { Real v is external; };\n  |\n};"));
+        int pump = labels.indexOf("Pump");         // the code: Pump name is new Pump;
+        int real = labels.indexOf("Real");         // a construct: Real name is value;
+        int template = labels.indexOf("Template"); // a construct, after it by name
+        int constant = labels.indexOf("constant"); // a keyword
+        int brace = labels.indexOf("}");           // a token of the grammar
+        List<Integer> order = List.of(pump, real, template, constant, brace);
+        assertTrue(order.stream().allMatch(i -> i >= 0), labels::toString);
+        assertEquals(order.stream().sorted().collect(Collectors.toList()), order, labels::toString);
+    }
+
+    @Test
+    void listsOperatorsTemplatesAndClassesFirstInALibrary() {
+        List<String> labels = labels(complete(LIBRARY + "  |\n};"));
+        assertEquals(List.of("Operator", "Operator …", "Template", "class"), labels.subList(0, 4), labels::toString);
+        // Then the rest, in the usual order: the code first.
+        assertEquals("Valve", labels.get(4), labels::toString);
+        // Without snippets too: the words alone.
+        List<String> plain = labels(complete(LIBRARY + "  |\n};", new CompletionEngine.ClientSupport(false, false, false)));
+        assertEquals(List.of("Operator", "Template", "class"), plain.subList(0, 3), plain::toString);
+    }
+
+    @Test
+    void listsTheCodeFirstInAModelStill() {
+        List<String> labels = labels(complete("model M is {\n  class Pump is { Real v is external; };\n  |\n};"));
+        assertEquals("Pump", labels.get(0), labels::toString);
+        assertTrue(labels.indexOf("Boolean") < labels.indexOf("Operator"), "by name within the constructs: " + labels);
+        // Nor inside an expression of a library.
+        List<String> value = labels(complete(LIBRARY + "  Boolean b is |\n};"));
+        assertFalse(value.subList(0, 3).contains("Operator"), value::toString);
     }
 
     @Test
@@ -103,8 +142,8 @@ class CompletionTest {
         List<String> labels = labels(items);
         assertEquals(CompletionItemKind.Constant, item(items, "true").getKind());
         assertEquals(1, labels.stream().filter("true"::equals).count(), "not again as a keyword");
-        assertTrue(labels.indexOf("true") < labels.indexOf("P"), "a Boolean before a Periods where a Boolean is defined: " + labels);
-        assertTrue(labels.indexOf("undefined") < labels.indexOf("not"), labels::toString);
+        assertTrue(labels.indexOf("P") < labels.indexOf("true"), "the code before the language: " + labels);
+        assertTrue(labels.indexOf("undefined") < labels.indexOf("not"), "values before keywords: " + labels);
     }
 
     // ── After a value ────────────────────────────────────────
@@ -346,7 +385,7 @@ class CompletionTest {
     @Test
     void continuesAfterAWholeNameAtTheCursor() {
         List<CompletionItem> items = complete("model M is {\n  class MyClass|\n};");
-        assertEquals(List.of("=", "is"), labels(items));
+        assertEquals(List.of("is", "="), labels(items), "the keyword before the grammar's token");
         TextEdit is = edit(item(items, "is"));
         assertEquals(" is", is.getNewText(), "after a space");
         assertEquals(new Range(new Position(1, 15), new Position(1, 15)), is.getRange(), "at the cursor, MyClass stays");
@@ -398,7 +437,8 @@ class CompletionTest {
         assertTrue(labels(complete("model M is {\n  class C is {\n    Boolean b is external;\n  |\n};")).contains("}"));
         List<String> operator = labels(complete("library L is {\n  Operator [ Boolean |\n};"));
         assertTrue(operator.containsAll(List.of("]", "{}")), operator::toString);
-        assertEquals(";", labels(complete("model M is {\n  Boolean b is true |\n};")).get(0), "first: it is what ends it");
+        List<String> afterValue = labels(complete("model M is {\n  Boolean b is true |\n};"));
+        assertEquals(";", afterValue.get(afterValue.size() - 1), "last: a token of the grammar");
     }
 
     @Test
@@ -455,8 +495,10 @@ class CompletionTest {
     void continuesAnOperatorHeaderWithEqualsAKeywordOrAParameter() {
         List<CompletionItem> items = complete(LIBRARY + "  Operator [ Boolean ] 'during' Boolean b |\n};");
         List<String> labels = labels(items);
-        assertEquals(List.of("'keyword'", "="), labels.subList(0, 2), labels::toString);
-        assertTrue(labels.containsAll(List.of("Valve", "Boolean", "Periods")), labels::toString);
+        // The types, which insert a parameter, first; the grammar's tokens last.
+        assertEquals(List.of("Valve", "Boolean"), labels.subList(0, 2), labels::toString);
+        assertEquals(List.of("'keyword'", "="), labels.subList(labels.size() - 2, labels.size()), labels::toString);
+        assertTrue(labels.contains("Periods"), labels::toString);
 
         CompletionItem equals = item(items, "=");
         assertEquals("= ", edit(equals).getNewText());

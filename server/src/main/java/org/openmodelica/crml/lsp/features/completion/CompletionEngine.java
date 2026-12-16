@@ -212,14 +212,35 @@ public final class CompletionEngine {
     private static final Set<Integer> BODY_OPENERS = new HashSet<>(Arrays.asList(
         CompletionContext.tokenType("'is'"), CompletionContext.tokenType("'='"), CompletionContext.tokenType("'union'")));
 
-    // Groups, in the order they are listed.
-    private static final int LEFT_OPERAND_OPERATOR = 0;
-    /** In a declaration header, what continues it: {@code =}, a new quoted keyword. */
-    private static final int SYNTAX = 1;
+    // Tiers, in the order they are listed (see rank).
+    /**
+     * Ahead of the tiers, where an element of a library starts: what a
+     * library is written for, operators, templates and classes.
+     */
+    static final int LIBRARY_ELEMENT = 0;
+    /** From the code: its values, members, classes, operators, dependencies, root name. */
+    static final int CODE = 1;
+    /** Constructs of the language, inserted whole: templates and built-in forms. */
+    static final int CONSTRUCT = 2;
+    /** Words of the language: keywords, built-in types and values, built-in functions. */
+    static final int VOCABULARY = 3;
+    /** Tokens of the grammar: punctuation, {@code =}, a new quoted keyword. */
+    static final int GRAMMAR = 4;
+
+    /** What a library is written for, in the order listed where one of its elements starts. */
+    private static final List<String> LIBRARY_ELEMENTS = Arrays.asList(OPERATOR_WORD, NAMED_OPERATOR, TEMPLATE_WORD, "class");
+
+    // Orders within the code's tier.
+    /** An operator that takes the value just written as its left operand, continuing it. */
+    private static final int CONTINUING_OPERATOR = 0;
     private static final int OPERATOR = 1;
-    private static final int DECLARATION = 2;
-    private static final int FORM = 3;
-    private static final int KEYWORD = 4;
+    private static final int NAME = 2;
+    /** {@code element} after a path to a set. */
+    private static final int AFTER_NAME = 3;
+    // Orders within the words' tier.
+    /** A value of the language: true, false, undecided, undefined. */
+    private static final int VALUE_WORD = 0;
+    private static final int KEYWORD_WORD = 1;
 
     private final ParsedDocument document;
     private final CompletionContext context;
@@ -229,6 +250,8 @@ public final class CompletionEngine {
     private final Map<String, String> documentation;
     /** The name a model or library template proposes. */
     private final String rootName;
+    /** True if the document declares a library: see {@link #LIBRARY_ELEMENT}. */
+    private final boolean inLibrary;
     private final List<CompletionItem> items = new ArrayList<>();
     /**
      * True if typing on may bring new items, so the client must ask again:
@@ -245,6 +268,8 @@ public final class CompletionEngine {
         this.range = context.range(document);
         this.documentation = documentation;
         this.rootName = rootName == null ? DEFAULT_ROOT_NAME : rootName;
+        this.inLibrary = document.tree != null && document.tree.definition_type() != null
+            && "library".equals(document.tree.definition_type().getText());
     }
 
     /**
@@ -343,7 +368,7 @@ public final class CompletionEngine {
         switch (context.place) {
             case VALUE:
                 for (ScopeSnapshot.OperatorInfo operator : scope.operators) {
-                    operator(operator, operator.leftOperand() ? LEFT_OPERAND_OPERATOR : OPERATOR, false);
+                    operator(operator, operator.leftOperand() ? CONTINUING_OPERATOR : OPERATOR, false);
                 }
                 for (ScopeSnapshot.Declaration value : scope.values) {
                     declaration(value, CompletionItemKind.Variable);
@@ -364,7 +389,7 @@ public final class CompletionEngine {
                 break;
             case AFTER_VALUE:
                 for (ScopeSnapshot.OperatorInfo operator : scope.operators) {
-                    if (operator.leftOperand()) operator(operator, LEFT_OPERAND_OPERATOR, true);
+                    if (operator.leftOperand()) operator(operator, CONTINUING_OPERATOR, true);
                 }
                 break;
             case MEMBER:
@@ -439,7 +464,7 @@ public final class CompletionEngine {
         item.setFilterText(context.quoted() ? filter : filter.replace("'", ""));
         insert(item, String.join(" ", snippet), String.join(" ", plain));
         details(item, operator.resultType, operator.source);
-        rank(item, group, operator.resultType, operator.source.own);
+        rank(item, CODE, group, operator.resultType, operator.source.own);
         document(item, "```crml\n" + operator.signature() + "\n```", operator.source);
         items.add(item);
     }
@@ -453,7 +478,7 @@ public final class CompletionEngine {
         item.setKind(kind);
         item.setTextEdit(Either.forLeft(new TextEdit(range, declaration.name)));
         details(item, declaration.type, declaration.source);
-        rank(item, DECLARATION, declaration.type, declaration.source.own);
+        rank(item, CODE, NAME, declaration.type, declaration.source.own);
         String signature = declaration.type == null ? "class " + declaration.name : declaration.type + " " + declaration.name;
         document(item, "```crml\n" + signature + "\n```", declaration.source);
         items.add(item);
@@ -480,7 +505,7 @@ public final class CompletionEngine {
             item.setKind(CompletionItemKind.Field);
             item.setTextEdit(Either.forLeft(new TextEdit(range, member.name)));
             details(item, member.declaredType(), member.source);
-            rank(item, DECLARATION, member.type, member.source.own);
+            rank(item, CODE, NAME, member.type, member.source.own);
             String signature = member.declaredType() == null ? member.name : member.declaredType() + " " + member.name;
             document(item, "```crml\n" + signature + "\n```\n\nMember of class "
                 + (member.memberOf == null ? owner.cls.name : member.memberOf), member.source);
@@ -509,7 +534,7 @@ public final class CompletionEngine {
             item.setKind(CompletionItemKind.Field);
             item.setTextEdit(Either.forLeft(new TextEdit(range, path)));
             details(item, member.declaredType(), member.source);
-            rank(item, DECLARATION, member.type, member.source.own);
+            rank(item, CODE, NAME, member.type, member.source.own);
             String signature = member.declaredType() == null ? member.name : member.declaredType() + " " + member.name;
             document(item, "```crml\n" + signature + "\n```\n\nMember of class "
                 + (member.memberOf == null ? object.cls.name : member.memberOf), member.source);
@@ -520,7 +545,7 @@ public final class CompletionEngine {
             CompletionItem item = new CompletionItem(path);
             item.setKind(CompletionItemKind.Keyword);
             item.setTextEdit(Either.forLeft(new TextEdit(range, path)));
-            rank(item, KEYWORD, null, true);
+            rank(item, CODE, AFTER_NAME, null, true);
             items.add(item);
         }
     }
@@ -536,7 +561,7 @@ public final class CompletionEngine {
         } else {
             item.setDetail(type);
         }
-        rank(item, DECLARATION, type, true);
+        rank(item, VOCABULARY, VALUE_WORD, type, true);
         items.add(item);
     }
 
@@ -556,7 +581,7 @@ public final class CompletionEngine {
         } else {
             item.setDetail(root.kind);
         }
-        rank(item, DECLARATION, null, true);
+        rank(item, CODE, NAME, null, true);
         String id = String.valueOf(documentation.size());
         documentation.put(id, "```crml\n" + root.kind + " " + root.name + "\n```"
             + (root.documentation == null ? "" : "\n\n" + root.documentation));
@@ -581,7 +606,7 @@ public final class CompletionEngine {
         item.setKind(CompletionItemKind.Snippet);
         item.setFilterText(form.keyword);
         insert(item, String.join(" ", snippet), String.join(" ", plain));
-        rank(item, FORM, null, true);
+        rank(item, CONSTRUCT, 0, null, true);
         items.add(item);
     }
 
@@ -597,7 +622,6 @@ public final class CompletionEngine {
             // After a dot only a member or element: the parser, recovering, may expect more.
             if (context.place == CompletionContext.Place.MEMBER && !"element".equals(word)) continue;
             keyword.setTextEdit(Either.forLeft(new TextEdit(range, word)));
-            rank(keyword, KEYWORD, null, true);
             if (templates()) {
                 if (keyword.getKind() == CompletionItemKind.Class && context.declaration) {
                     declarationTemplate(keyword, word, VALUE);
@@ -610,6 +634,8 @@ public final class CompletionEngine {
                 }
             }
             if (keyword.getKind() == CompletionItemKind.Class && parameters()) parameterTemplate(keyword, word);
+            int tier = constructOr(keyword, VOCABULARY);
+            rank(keyword, tier, tier == VOCABULARY ? KEYWORD_WORD : 0, null, true);
             items.add(keyword);
             // Where an operator can be declared it can be named too; after 'is' it is named already.
             if (OPERATOR_WORD.equals(word) && templates() && context.declaration) namedOperatorTemplate();
@@ -627,7 +653,7 @@ public final class CompletionEngine {
         item.setTextEdit(Either.forLeft(new TextEdit(range, "= ")));
         item.setDetail("the definition follows");
         item.setCommand(new Command("Suggest", TRIGGER_SUGGEST));
-        rank(item, SYNTAX, null, true);
+        rank(item, GRAMMAR, 0, null, true);
         items.add(item);
     }
 
@@ -672,7 +698,7 @@ public final class CompletionEngine {
             if (operator && templates()) operatorRest(item);
             // The bracket alone: the result type is completed next.
             else if (operator) item.setCommand(new Command("Suggest", TRIGGER_SUGGEST));
-            rank(item, SYNTAX, null, true);
+            rank(item, constructOr(item, GRAMMAR), 0, null, true);
             items.add(item);
             // Operator |, where an element starts: the operator may be named first.
             if (operator && templates() && context.expected.contains(crmlLexer.IDENT)) namedOperatorRest();
@@ -691,7 +717,7 @@ public final class CompletionEngine {
         item.setKind(CompletionItemKind.Snippet);
         template(item, "${1:" + OPERATOR_NAME + "} is " + OPERATOR_WORD + " " + operatorSnippet(2), OPERATOR_SHAPE,
             OPERATOR_NAME + " is " + OPERATOR_WORD + " " + operatorShown());
-        rank(item, SYNTAX, null, true);
+        rank(item, CONSTRUCT, 0, null, true);
         items.add(item);
     }
 
@@ -712,7 +738,7 @@ public final class CompletionEngine {
             template(item, "${1:" + escape(rootName) + "} is {\n\t$0\n};", " is { … };",
                 rootName + " is {\n  …\n};");
         }
-        rank(item, DECLARATION, null, true);
+        rank(item, CODE, NAME, null, true);
         items.add(item);
     }
 
@@ -728,7 +754,7 @@ public final class CompletionEngine {
             item.setLabelDetails(details);
         }
         item.setDetail("a quoted keyword of the operator, e.g. 'during'");
-        rank(item, SYNTAX, null, true);
+        rank(item, GRAMMAR, 0, null, true);
         items.add(item);
     }
 
@@ -794,7 +820,7 @@ public final class CompletionEngine {
         String snippet = OPERATOR_WORD + " ${1:" + OPERATOR_NAME + "} is " + OPERATOR_WORD + " " + operatorSnippet(2);
         template(item, snippet, " is " + OPERATOR_WORD + OPERATOR_SHAPE,
             OPERATOR_WORD + " " + OPERATOR_NAME + " is " + OPERATOR_WORD + " " + operatorShown());
-        rank(item, KEYWORD, null, true);
+        rank(item, CONSTRUCT, 0, null, true);
         items.add(item);
     }
 
@@ -870,13 +896,32 @@ public final class CompletionEngine {
     }
 
     /**
-     * Sorts by group, then puts an item of another type than the one
-     * declared after those of that type, then the document's own items
+     * Sorts by tier: what comes from the code, the constructs of the
+     * language, its words, the tokens of the grammar. Within a tier, the
+     * items of the type declared come first, then by the order within the
+     * tier (in the code's: operators continuing a value, other operators,
+     * names; in the words': values, keywords), then the document's own
      * before those of libraries, then by label.
+     *
+     * <p>One exception: where an element of a library starts, operators,
+     * templates and classes come first ({@link #LIBRARY_ELEMENTS}).
+     *
+     * <p>The client keeps this order for what matches equally well: once a
+     * word is typed, how well an item matches it comes first.
      */
-    private void rank(CompletionItem item, int group, String type, boolean own) {
+    private void rank(CompletionItem item, int tier, int order, String type, boolean own) {
+        int leading = inLibrary && context.declaration ? LIBRARY_ELEMENTS.indexOf(item.getLabel()) : -1;
+        if (leading >= 0) {
+            tier = LIBRARY_ELEMENT;
+            order = leading;
+        }
         boolean mismatch = context.expectedType != null && type != null && !context.expectedType.equals(type);
-        item.setSortText(group + (mismatch ? "1" : "0") + (own ? "0" : "1") + item.getLabel().toLowerCase());
+        item.setSortText(tier + (mismatch ? "1" : "0") + order + (own ? "0" : "1") + item.getLabel().toLowerCase());
+    }
+
+    /** The constructs' tier for an item a template inserts the whole of, else {@code tier}. */
+    private static int constructOr(CompletionItem item, int tier) {
+        return item.getInsertTextFormat() == InsertTextFormat.Snippet ? CONSTRUCT : tier;
     }
 
     /** Leaves the documentation for completionItem/resolve: the item carries its id. */

@@ -71,8 +71,16 @@ Language support for CRML, the Common Requirement Modeling Language.
       `Operator f is`, `Operator` completes it;
     - `Template`: `Template 'keyword' x = value;`, an operator from Booleans
       to a Boolean. A template has no name, and no types are written.
-  - Operators and values of the type being defined are listed first, then
-    the model's own before those of libraries.
+  - The order: first what comes from the code (its values, members,
+    classes, operators, dependencies), then the constructs of the language
+    inserted whole (templates, `if … then … else …`), then its words
+    (keywords, built-in values and functions), then the tokens of the grammar
+    (`;`, `=`, brackets). Within each, what has the type being defined comes
+    first, operators that continue a value lead the code's, and the model's
+    own come before those of libraries. In a library, where an element
+    starts, `Operator`, `Operator …`, `Template` and `class` come before all
+    of these. Once part of a word is typed, how well an item matches it
+    comes first.
   - Details show the type and the library; the documentation shows the
     declaration and the comment above it.
 
