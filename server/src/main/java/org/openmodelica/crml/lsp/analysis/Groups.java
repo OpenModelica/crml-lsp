@@ -1,6 +1,7 @@
 package org.openmodelica.crml.lsp.analysis;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -17,7 +18,8 @@ import org.openmodelica.crml.lsp.packages.Packages;
 /**
  * The analysis groups of the documents: one per root package folder, with
  * the CRML files of the package; and the default group, of the documents in
- * no package. Names are looked up in the document's group only, so two
+ * no package, with the loose files of the workspace folders (the CRML files
+ * in no package). Names are looked up in the document's group only, so two
  * packages may declare the same library. The bundled libraries are in every
  * group.
  *
@@ -28,6 +30,31 @@ import org.openmodelica.crml.lsp.packages.Packages;
 public final class Groups {
     private final Map<Path, Analyzer> packages = new HashMap<>();
     private Analyzer fallback;
+    /** The workspace folders, whose loose files the default group reads. */
+    private List<Path> workspaceFolders = new ArrayList<>();
+
+    /**
+     * Sets the workspace folders. The default group is made again when next
+     * asked for, with the loose files of these.
+     *
+     * @param open the open documents
+     * @return the open documents of the default group, to analyse again
+     */
+    public Set<String> workspaceFolders(Collection<Path> folders, Collection<String> open) {
+        List<Path> normalized = new ArrayList<>();
+        for (Path folder : folders) {
+            Path absolute = folder.toAbsolutePath().normalize();
+            if (!normalized.contains(absolute)) normalized.add(absolute);
+        }
+        if (normalized.equals(workspaceFolders)) return new LinkedHashSet<>();
+        workspaceFolders = normalized;
+        fallback = null;
+        Set<String> again = new LinkedHashSet<>();
+        for (String uri : open) {
+            if (!Analyzer.isLibrary(uri) && Packages.rootOfDocument(uri) == null) again.add(uri);
+        }
+        return again;
+    }
 
     /** The group of a document, made if needed. A bundled library is answered by the default group. */
     public Analyzer of(String uri) {
@@ -43,7 +70,7 @@ public final class Groups {
     }
 
     private Analyzer fallback() {
-        if (fallback == null) fallback = new Analyzer();
+        if (fallback == null) fallback = Analyzer.loose(workspaceFolders);
         return fallback;
     }
 
@@ -65,8 +92,8 @@ public final class Groups {
 
     /**
      * Takes changes of files on disk: of a {@code package.mo}, which may move
-     * documents to another group, and of CRML files, which a package group
-     * reads again unless they are open.
+     * documents and files to another group, and of CRML files, which their
+     * group reads again unless they are open.
      *
      * @param open the open documents, whose text is the editor's
      * @return the open documents to analyse again
@@ -77,14 +104,9 @@ public final class Groups {
             && Packages.PACKAGE_FILE.equals(fileName(event.getUri())));
         if (regroup) {
             // A package appeared or went: every group may have other files
-            // now. Package groups are made again when next asked for; the
-            // documents of the default group that are in a package leave it.
+            // now, the default group too. All are made again when next asked for.
             packages.clear();
-            if (fallback != null) {
-                for (String uri : open) {
-                    if (!Analyzer.isLibrary(uri) && Packages.rootOfDocument(uri) != null) fallback.close(uri);
-                }
-            }
+            fallback = null;
             for (String uri : open) {
                 if (!Analyzer.isLibrary(uri)) again.add(uri);
             }
@@ -97,8 +119,10 @@ public final class Groups {
         for (FileEvent event : events) {
             Path file = Packages.path(event.getUri());
             if (file == null || openFiles.contains(file)) continue;
-            for (Analyzer group : packages.values()) {
-                if (group.inPackage(file) && group.fileChanged(file)) changed.add(group);
+            List<Analyzer> groups = new ArrayList<>(packages.values());
+            if (fallback != null) groups.add(fallback);
+            for (Analyzer group : groups) {
+                if (group.inGroup(file) && group.fileChanged(file)) changed.add(group);
             }
         }
         for (String uri : open) {

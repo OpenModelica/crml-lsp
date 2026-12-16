@@ -20,6 +20,9 @@ import org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions;
 import org.eclipse.lsp4j.ServerCapabilities;
 import org.eclipse.lsp4j.ServerInfo;
 import org.eclipse.lsp4j.TextDocumentSyncKind;
+import org.eclipse.lsp4j.WorkspaceFolder;
+import org.eclipse.lsp4j.WorkspaceFoldersOptions;
+import org.eclipse.lsp4j.WorkspaceServerCapabilities;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest;
 import org.eclipse.lsp4j.services.LanguageClient;
@@ -73,6 +76,11 @@ public class CrmlLanguageServer implements LanguageServer, LanguageClientAware {
         capabilities.setHoverProvider(true);
         capabilities.setDefinitionProvider(true);
         capabilities.setCodeLensProvider(new CodeLensOptions(false));
+        WorkspaceFoldersOptions folders = new WorkspaceFoldersOptions();
+        folders.setSupported(true);
+        folders.setChangeNotifications(true);
+        capabilities.setWorkspace(new WorkspaceServerCapabilities(folders));
+        workspace.folders(workspaceFolders(params));
         documents.support(clientSupport(params));
         documents.hoverMarkdown(hoverMarkdown(params));
         documents.definitionLinks(definitionLinks(params));
@@ -107,6 +115,29 @@ public class CrmlLanguageServer implements LanguageServer, LanguageClientAware {
             System.err.println("The client did not watch the files: " + error);
             return null;
         });
+    }
+
+    /**
+     * The URIs of the workspace folders: those the client names, or its root
+     * if it names none, as older clients do; none for a single file.
+     */
+    @SuppressWarnings("deprecation")
+    static List<String> workspaceFolders(InitializeParams params) {
+        List<String> uris = new java.util.ArrayList<>();
+        if (params.getWorkspaceFolders() != null) {
+            for (WorkspaceFolder folder : params.getWorkspaceFolders()) {
+                if (folder != null && folder.getUri() != null) uris.add(folder.getUri());
+            }
+        }
+        if (uris.isEmpty() && params.getRootUri() != null) uris.add(params.getRootUri());
+        if (uris.isEmpty() && params.getRootPath() != null) {
+            try {
+                uris.add(java.nio.file.Paths.get(params.getRootPath()).toUri().toString());
+            } catch (RuntimeException e) {
+                System.err.println("Cannot read the root path " + params.getRootPath() + ": " + e);
+            }
+        }
+        return uris;
     }
 
     /** What the client's completion can show, from its capabilities. */

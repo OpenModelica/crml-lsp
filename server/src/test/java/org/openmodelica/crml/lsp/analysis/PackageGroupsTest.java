@@ -85,10 +85,116 @@ class PackageGroupsTest {
     }
 
     @Test
-    void documentsInNoPackageSeeOnlyOpenDocuments() throws IOException {
+    void documentsInNoPackageOfNoWorkspaceFolderSeeOnlyOpenDocuments() throws IOException {
         Path loose = tmp.resolve("loose");
         write(loose.resolve("L.crml"), LIBRARY);
         assertTrue(missingL(errors(uri(loose.resolve("M.crml")), MODEL)));
+    }
+
+    // ── Loose files: CRML files of the workspace folders in no package ──
+
+    @Test
+    void documentsInNoPackageSeeTheLooseFilesOfTheWorkspaceFolders() throws IOException {
+        groups.workspaceFolders(List.of(tmp), List.of());
+        write(tmp.resolve("libraries").resolve("deeper").resolve("L.crml"), LIBRARY);
+        assertEquals(List.of(), errors(uri(tmp.resolve("M.crml")), MODEL), "in any folder");
+        assertEquals(List.of(), errors(uri(tmp.resolve("models").resolve("M.crml")), MODEL), "from any folder");
+    }
+
+    @Test
+    void looseFilesAndPackagesDoNotSeeEachOther() throws IOException {
+        groups.workspaceFolders(List.of(tmp), List.of());
+        Path a = pack("A");
+        write(a.resolve("L.crml"), LIBRARY);
+        assertTrue(missingL(errors(uri(tmp.resolve("M.crml")), MODEL)), "A's L is in a package");
+
+        Path b = pack("B");
+        Path loose = tmp.resolve("loose").resolve("L.crml");
+        write(loose, OTHER_LIBRARY);
+        groups.filesChanged(List.of(event(loose, FileChangeType.Created)), List.of());
+        assertTrue(missingL(errors(uri(b.resolve("M.crml")), MODEL)), "the loose L is in no package");
+        assertEquals(List.of(), errors(uri(tmp.resolve("M.crml")), OTHER_MODEL));
+        // A folder in a package folder that is no package folder itself holds loose files.
+        Files.delete(loose);
+        Path resources = a.resolve("resources").resolve("L.crml");
+        write(resources, OTHER_LIBRARY);
+        groups.filesChanged(List.of(event(loose, FileChangeType.Deleted), event(resources, FileChangeType.Created)),
+            List.of());
+        assertEquals(List.of(), errors(uri(tmp.resolve("M.crml")), OTHER_MODEL));
+    }
+
+    @Test
+    void skipsHiddenFoldersAndNodeModules() throws IOException {
+        groups.workspaceFolders(List.of(tmp), List.of());
+        write(tmp.resolve(".history").resolve("L.crml"), LIBRARY);
+        write(tmp.resolve("node_modules").resolve("x").resolve("L.crml"), LIBRARY);
+        String model = uri(tmp.resolve("M.crml"));
+        assertTrue(missingL(errors(model, MODEL)), "not ambiguous either");
+        assertEquals(Set.of(), groups.filesChanged(List.of(event(tmp.resolve(".history").resolve("L.crml"),
+            FileChangeType.Changed)), List.of(model)));
+    }
+
+    @Test
+    void readsLooseFilesThatChangeOnDisk() throws IOException {
+        groups.workspaceFolders(List.of(tmp), List.of());
+        Path library = tmp.resolve("lib").resolve("L.crml");
+        String model = uri(tmp.resolve("M.crml"));
+        assertTrue(missingL(errors(model, MODEL)));
+
+        write(library, LIBRARY);
+        assertEquals(Set.of(model), groups.filesChanged(List.of(event(library, FileChangeType.Created)), List.of(model)));
+        assertEquals(List.of(), errors(model, MODEL));
+
+        Files.delete(library);
+        assertEquals(Set.of(model), groups.filesChanged(List.of(event(library, FileChangeType.Deleted)), List.of(model)));
+        assertTrue(missingL(errors(model, MODEL)));
+    }
+
+    @Test
+    void aClosedLooseDocumentIsReadFromDiskAgain() throws IOException {
+        groups.workspaceFolders(List.of(tmp), List.of());
+        Path library = tmp.resolve("L.crml");
+        write(library, OTHER_LIBRARY);
+        String model = uri(tmp.resolve("M.crml"));
+        assertEquals(List.of(), errors(uri(library), LIBRARY));
+        assertEquals(List.of(), errors(model, MODEL));
+        groups.close(uri(library), List.of(model));
+        List<String> afterClose = errors(model, MODEL);
+        assertFalse(afterClose.isEmpty(), "'twice' is gone with the editor's text");
+        assertFalse(missingL(afterClose), "L is still there, as on disk");
+    }
+
+    @Test
+    void movesLooseFilesIntoAPackageThatAppears() throws IOException {
+        groups.workspaceFolders(List.of(tmp), List.of());
+        Path p = tmp.resolve("P");
+        write(p.resolve("L.crml"), LIBRARY);
+        String model = uri(tmp.resolve("M.crml"));
+        assertEquals(List.of(), errors(model, MODEL));
+
+        packageFile(p, "", "P");
+        Path packageMo = p.resolve(Packages.PACKAGE_FILE);
+        assertEquals(Set.of(model), groups.filesChanged(List.of(event(packageMo, FileChangeType.Created)), List.of(model)));
+        assertTrue(missingL(errors(model, MODEL)), "L is in P now");
+
+        Files.delete(packageMo);
+        assertEquals(Set.of(model), groups.filesChanged(List.of(event(packageMo, FileChangeType.Deleted)), List.of(model)));
+        assertEquals(List.of(), errors(model, MODEL), "loose again");
+    }
+
+    @Test
+    void followsTheWorkspaceFolders() throws IOException {
+        Path first = tmp.resolve("first");
+        Path second = tmp.resolve("second");
+        write(second.resolve("L.crml"), LIBRARY);
+        String model = uri(first.resolve("M.crml"));
+        String packaged = uri(pack("A").resolve("M.crml"));
+        assertEquals(Set.of(model), groups.workspaceFolders(List.of(first), List.of(model, packaged)),
+            "the documents in no package");
+        assertTrue(missingL(errors(model, MODEL)));
+        groups.workspaceFolders(List.of(first, second), List.of(model));
+        assertEquals(List.of(), errors(model, MODEL));
+        assertEquals(Set.of(), groups.workspaceFolders(List.of(first, second), List.of(model)), "no change");
     }
 
     @Test

@@ -140,6 +140,22 @@ public final class CompletionEngine {
     static final String TRIGGER_SUGGEST = "editor.action.triggerSuggest";
     /** The keyword a quoted keyword template proposes. */
     static final String KEYWORD_NAME = "keyword";
+    /** The parameter of an operator or template template. */
+    static final String PARAMETER_NAME = "x";
+    static final String OPERATOR_WORD = "Operator";
+    static final String TEMPLATE_WORD = "Template";
+    /** The name of a named operator template. */
+    static final String OPERATOR_NAME = "f";
+    /** The label of the named operator template, its shape following: the keyword item inserts the unnamed one. */
+    static final String NAMED_OPERATOR = "Operator …";
+    /**
+     * The types an operator template offers, for its result and parameter.
+     * Boolean comes last: an operator from Booleans to a Boolean is what a
+     * template is for.
+     */
+    static final List<String> OPERATOR_TYPES = Arrays.asList(
+        "Real", "Integer", "Clock", "Event", "Period", "Periods", "Requirement", "String", "Boolean");
+    private static final String OPERATOR_SHAPE = " [ … ] '…' … = …;";
 
     // Groups, in the order they are listed.
     private static final int LEFT_OPERAND_OPERATOR = 0;
@@ -428,10 +444,16 @@ public final class CompletionEngine {
                     declarationTemplate(keyword, word, VALUE);
                 } else if (BLOCK_KEYWORDS.contains(word)) {
                     blockTemplate(keyword, word, "class".equals(word) ? DEFAULT_ROOT_NAME : rootName);
+                } else if (OPERATOR_WORD.equals(word)) {
+                    operatorTemplate(keyword);
+                } else if (TEMPLATE_WORD.equals(word)) {
+                    templateTemplate(keyword);
                 }
             }
             if (keyword.getKind() == CompletionItemKind.Class && parameters()) parameterTemplate(keyword, word);
             items.add(keyword);
+            // Where an operator can be declared it can be named too; after 'is' it is named already.
+            if (OPERATOR_WORD.equals(word) && templates() && context.declaration) namedOperatorTemplate();
         }
     }
 
@@ -505,6 +527,60 @@ public final class CompletionEngine {
         String shown = keyword + " " + name + " is {\n  …\n};";
         item.setKind(CompletionItemKind.Snippet);
         template(item, snippet, " … is { … };", shown);
+    }
+
+    /**
+     * Makes the item of {@code Operator} insert a whole operator, with its
+     * result type, a keyword, a parameter and its value:
+     * {@code Operator [ Real ] 'keyword' Real x = value;}, the types chosen
+     * from {@link #OPERATOR_TYPES}. After
+     * {@code Operator f is}, the same text completes the named form.
+     */
+    private void operatorTemplate(CompletionItem item) {
+        item.setKind(CompletionItemKind.Snippet);
+        template(item, OPERATOR_WORD + " " + operatorSnippet(1), OPERATOR_SHAPE,
+            OPERATOR_WORD + " " + operatorShown());
+    }
+
+    /** A named operator, as an item of its own: {@code Operator f is Operator [ Real ] 'keyword' Real x = value;}. */
+    private void namedOperatorTemplate() {
+        CompletionItem item = new CompletionItem(NAMED_OPERATOR);
+        item.setKind(CompletionItemKind.Snippet);
+        item.setFilterText(OPERATOR_WORD);
+        String snippet = OPERATOR_WORD + " ${1:" + OPERATOR_NAME + "} is " + OPERATOR_WORD + " " + operatorSnippet(2);
+        template(item, snippet, " is " + OPERATOR_WORD + OPERATOR_SHAPE,
+            OPERATOR_WORD + " " + OPERATOR_NAME + " is " + OPERATOR_WORD + " " + operatorShown());
+        rank(item, KEYWORD, null, true);
+        items.add(item);
+    }
+
+    /** The rest of an operator after the word, its tab stops numbered from {@code first}. */
+    private static String operatorSnippet(int first) {
+        return "[ " + typeChoice(first) + " ] '${" + (first + 1) + ":" + KEYWORD_NAME + "}' " + typeChoice(first + 2)
+            + " ${" + (first + 3) + ":" + PARAMETER_NAME + "} = ${" + (first + 4) + ":" + VALUE + "};$0";
+    }
+
+    /** A tab stop that offers the built-in types: {@code ${1|Real,Integer,…,Boolean|}}; any type can be typed over it. */
+    private static String typeChoice(int stop) {
+        return "${" + stop + "|" + String.join(",", OPERATOR_TYPES) + "|}";
+    }
+
+    private static String operatorShown() {
+        String type = OPERATOR_TYPES.get(0);
+        return "[ " + type + " ] '" + KEYWORD_NAME + "' " + type + " " + PARAMETER_NAME + " = " + VALUE + ";";
+    }
+
+    /**
+     * Makes the item of {@code Template} insert a whole template, with a
+     * keyword, a parameter and its value: {@code Template 'keyword' x = value;}.
+     * A template is an operator from Booleans to a Boolean: it has no name,
+     * and neither it nor its parameters have a type written.
+     */
+    private void templateTemplate(CompletionItem item) {
+        item.setKind(CompletionItemKind.Snippet);
+        String snippet = TEMPLATE_WORD + " '${1:" + KEYWORD_NAME + "}' ${2:" + PARAMETER_NAME + "} = ${3:" + VALUE + "};$0";
+        template(item, snippet, " '…' … = …;",
+            TEMPLATE_WORD + " '" + KEYWORD_NAME + "' " + PARAMETER_NAME + " = " + VALUE + ";");
     }
 
     /**

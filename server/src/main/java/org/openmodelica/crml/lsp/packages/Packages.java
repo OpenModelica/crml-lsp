@@ -3,10 +3,14 @@ package org.openmodelica.crml.lsp.packages;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -14,6 +18,9 @@ import java.util.List;
  * that directly contains a {@code package.mo} is a package folder. Generated
  * Modelica written into one is placed in that package, and the CRML files of
  * one root package are analysed together, apart from those of other packages.
+ *
+ * <p>A CRML file whose folder is no package folder is a loose file: the
+ * loose files of the workspace folders are analysed together, as one group.
  *
  * <p>Read from disk on every call: a few file checks per request, and nothing
  * to forget when a {@code package.mo} appears or goes.
@@ -115,6 +122,79 @@ public final class Packages {
         }
         files.sort(null);
         return files;
+    }
+
+    /** The most loose files read from the workspace folders: a workspace may be a whole disk. */
+    public static final int MAX_LOOSE_FILES = 2000;
+
+    /**
+     * The loose CRML files under the workspace folders, in any depth: those
+     * in no package folder, in a stable order. Hidden folders (.git, .vscode)
+     * and node_modules are skipped; at most {@link #MAX_LOOSE_FILES}.
+     */
+    public static List<Path> looseFiles(Collection<Path> workspaceFolders) {
+        List<Path> files = new ArrayList<>();
+        for (Path workspaceFolder : workspaceFolders) {
+            if (!Files.isDirectory(workspaceFolder)) continue;
+            try {
+                Files.walkFileTree(workspaceFolder, new SimpleFileVisitor<Path>() {
+                    @Override
+                    public FileVisitResult preVisitDirectory(Path folder, BasicFileAttributes attributes) {
+                        if (!folder.equals(workspaceFolder) && skipped(folder)) return FileVisitResult.SKIP_SUBTREE;
+                        return files.size() < MAX_LOOSE_FILES ? FileVisitResult.CONTINUE : FileVisitResult.TERMINATE;
+                    }
+
+                    @Override
+                    public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                        if (attributes.isRegularFile() && isCrml(file) && !isPackage(file.getParent())
+                            && !files.contains(file)) {
+                            files.add(file.toAbsolutePath().normalize());
+                        }
+                        return files.size() < MAX_LOOSE_FILES ? FileVisitResult.CONTINUE : FileVisitResult.TERMINATE;
+                    }
+
+                    @Override
+                    public FileVisitResult visitFileFailed(Path file, IOException e) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                });
+            } catch (IOException e) {
+                System.err.println("Cannot list " + workspaceFolder + ": " + e);
+            }
+        }
+        if (files.size() >= MAX_LOOSE_FILES) {
+            System.err.println("More than " + MAX_LOOSE_FILES + " CRML files outside packages in " + workspaceFolders
+                + "; reading the first " + MAX_LOOSE_FILES);
+        }
+        files.sort(null);
+        return files;
+    }
+
+    /**
+     * True if {@code file} is a loose CRML file of the workspace folders, as
+     * {@link #looseFiles} finds them, whether it exists or not.
+     */
+    public static boolean isLoose(Path file, Collection<Path> workspaceFolders) {
+        if (file == null || !isCrml(file) || isPackage(file.getParent())) return false;
+        for (Path workspaceFolder : workspaceFolders) {
+            if (!file.startsWith(workspaceFolder) || file.equals(workspaceFolder)) continue;
+            boolean seen = true;
+            for (Path folder = file.getParent(); seen && !folder.equals(workspaceFolder); folder = folder.getParent()) {
+                if (skipped(folder)) seen = false;
+            }
+            if (seen) return true;
+        }
+        return false;
+    }
+
+    private static boolean isCrml(Path file) {
+        return file.getFileName() != null && file.getFileName().toString().endsWith(CRML_EXTENSION);
+    }
+
+    /** True for a folder no CRML file is looked for in: a hidden one, node_modules. */
+    private static boolean skipped(Path folder) {
+        String name = folder.getFileName() == null ? "" : folder.getFileName().toString();
+        return name.startsWith(".") || "node_modules".equals(name);
     }
 
     /**

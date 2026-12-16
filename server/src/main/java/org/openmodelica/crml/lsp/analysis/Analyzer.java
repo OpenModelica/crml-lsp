@@ -52,8 +52,9 @@ import org.openmodelica.crml.model.metamodel.Model;
  * <p>A group is a root package folder, or the default group of the documents
  * in no package (see {@link Groups}). A package group also loads every CRML
  * file of its package folders from disk, so a model sees the libraries of its
- * package whether they are open or not; an open document's text replaces
- * the file's, until it is closed.
+ * package whether they are open or not. The default group loads so the
+ * loose files of the workspace folders: the CRML files in no package. An
+ * open document's text replaces the file's, until it is closed.
  *
  * <p>The libraries are loaded and resolved once. Each analysis puts the
  * document's text under its URI, which costs nothing if it did not change, so
@@ -80,6 +81,8 @@ public final class Analyzer {
     private final List<CrmlResource> libraries = new ArrayList<>();
     /** The root package folder of the group; null for the default group. */
     private final Path root;
+    /** The workspace folders whose loose files the default group reads; empty for a package group. */
+    private final List<Path> workspaceFolders;
     /**
      * By file: the URI its resource has, so that a file is loaded once
      * whether the server read it from disk or the client sent it, and the
@@ -89,9 +92,9 @@ public final class Analyzer {
     /** By document: what was visible in its root the last time it had a DOM. */
     private final Map<String, ScopeSnapshot> lastScopes = new HashMap<>();
 
-    /** The default group: the bundled libraries and the documents put in it. */
+    /** The default group of no workspace folder: the bundled libraries and the documents put in it. */
     public Analyzer() {
-        this(null);
+        this(null, Collections.<Path>emptyList());
     }
 
     /**
@@ -101,7 +104,21 @@ public final class Analyzer {
      * @param root the root package folder; null for the default group
      */
     public Analyzer(Path root) {
+        this(root, Collections.<Path>emptyList());
+    }
+
+    /**
+     * The default group: the bundled libraries, the loose files of the
+     * workspace folders (the CRML files in no package), as they are on disk,
+     * and the documents put in it.
+     */
+    public static Analyzer loose(List<Path> workspaceFolders) {
+        return new Analyzer(null, workspaceFolders);
+    }
+
+    private Analyzer(Path root, List<Path> workspaceFolders) {
         this.root = root;
+        this.workspaceFolders = Collections.unmodifiableList(new ArrayList<>(workspaceFolders));
         for (String name : LIBRARIES) {
             libraries.add(workspace.load(URI.createURI(libraryUri(name)), read(name)));
         }
@@ -116,6 +133,8 @@ public final class Analyzer {
             for (Path folder : Packages.packageFolders(root)) {
                 for (Path file : Packages.crmlFiles(folder)) fileChanged(file);
             }
+        } else {
+            for (Path file : Packages.looseFiles(this.workspaceFolders)) fileChanged(file);
         }
     }
 
@@ -124,14 +143,20 @@ public final class Analyzer {
         return root;
     }
 
-    /** True if a file belongs to the package of this group, whether it exists or not. */
-    boolean inPackage(Path file) {
-        if (root == null || file == null || !file.getFileName().toString().endsWith(Packages.CRML_EXTENSION)) return false;
+    /**
+     * True if the group reads a file from disk, whether it exists or not: a
+     * CRML file of its package, or for the default group a loose file of its
+     * workspace folders.
+     */
+    boolean inGroup(Path file) {
+        if (file == null || file.getFileName() == null
+            || !file.getFileName().toString().endsWith(Packages.CRML_EXTENSION)) return false;
+        if (root == null) return Packages.isLoose(file, workspaceFolders);
         return root.equals(Packages.root(file.getParent()));
     }
 
     /**
-     * Takes a file of the package as it is on disk now: loads it, or its new
+     * Takes a file of the group as it is on disk now: loads it, or its new
      * text, or forgets it if it is gone. Not for a file open in the editor,
      * whose text is the editor's.
      *
@@ -139,7 +164,7 @@ public final class Analyzer {
      */
     boolean fileChanged(Path file) {
         String uri = uris.getOrDefault(file, Packages.uri(file));
-        if (!inPackage(file) || !Files.isRegularFile(file)) {
+        if (!inGroup(file) || !Files.isRegularFile(file)) {
             uris.remove(file);
             lastScopes.remove(uri);
             return workspace.remove(URI.createURI(uri)).changed();
@@ -473,7 +498,7 @@ public final class Analyzer {
         if (isLibrary(uri)) return;
         lastScopes.remove(uri);
         Path file = Packages.path(uri);
-        if (inPackage(file) && Files.isRegularFile(file)) {
+        if (inGroup(file) && Files.isRegularFile(file)) {
             fileChanged(file);
             return;
         }

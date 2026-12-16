@@ -19,7 +19,7 @@ Modelica package**, and the language server reads its name from that file.
 |---|---|---|
 | `within` of `Name.mo` | `crml.translation.within`, else top level | The package of the folder `Name.mo` is written to, else the setting, else top level |
 | `CRMLtoModelica.mo` | Next to `Name.mo`, top level | Inside a package: once in the root package, with a `within` clause (A.4) |
-| What a model sees | The bundled libraries and every open document | The bundled libraries and every CRML file of its package, open or not. Outside packages: the open documents in no package. |
+| What a model sees | The bundled libraries and every open document | The bundled libraries and every CRML file of its package, open or not. Outside packages: every CRML file in no package of the workspace folders, open or not (B.5). |
 | A dependency that is not open | `MISSING_DEPENDENCY`, so translation refuses | Found, if it is in the model's package |
 | Two files declaring `L` | `AMBIGUOUS_DEPENDENCY` in their dependents | The same, but only if both files are in one group |
 | A file of a package changed on disk, `package.mo` created or deleted | Not noticed | The server reads it again, or regroups, and re-analyses the open documents affected |
@@ -124,8 +124,8 @@ before. A different `within` line counts as a difference.
 
 - Every document belongs to exactly one group. That group is the root package
   folder of the document's folder, if there is one. Otherwise it is the
-  **default group**, which works as everything did before: bundled libraries
-  plus the open documents in no package.
+  **default group**: bundled libraries, the loose files of the workspace
+  folders (B.5), and the open documents in no package.
 - Groups are keyed by folder path, not by package name, so two checkouts of
   the same library are two groups.
 - Each group is one `Analyzer`, with its own `CrmlWorkspace` and its own copy
@@ -163,9 +163,9 @@ the library is open.
 After `initialized`, if the client supports dynamic registration, the server
 asks it to watch `**/package.mo` and `**/*.crml`.
 
-- **A `package.mo` is created or deleted.** The server drops every package
-  group. Documents of the default group that are now in a package leave it.
-  Every open document is analysed again, which makes its group again.
+- **A `package.mo` is created or deleted.** The server drops every group,
+  the default group too, since loose files may now be in a package or out
+  of one. Every open document is analysed again, which makes its group again.
 - **A `package.mo` changes.** Nothing happens: the name is read at
   translation time.
 - **A CRML file that is not open is created, changed or deleted.** Each
@@ -244,3 +244,29 @@ feature. `Analyzer.close` uses `CrmlWorkspace.remove`, because
 - **A large package** is parsed and built whole when its group is made. No
   limit is set; CRML packages are expected to hold tens of files.
 - **Command-line parity** (B.5) is not addressed.
+
+### B.5 Loose files: the default group
+
+A CRML file whose folder is not a package folder is a **loose file**. The
+default group reads the loose files of the workspace folders, as a package
+group reads its package.
+
+- **Workspace folders**: those the client names in `initialize`, else its
+  `rootUri` (or `rootPath`) as older clients send. The server announces
+  workspace folder support with change notifications, and follows
+  `workspace/didChangeWorkspaceFolders`. With no folder (a single file
+  opened), the default group has no loose files: only the open documents.
+- **Which files**: every `.crml` file below a workspace folder, in any depth,
+  whose own folder has no `package.mo`. A folder inside a package folder that
+  is not a package folder itself (e.g. `resources/`) holds loose files.
+  Hidden folders (`.git`, `.vscode`, …) and `node_modules` are skipped. At
+  most `Packages.MAX_LOOSE_FILES` (2000) files are read; more are logged.
+- **When**: the default group is made with these files when first asked
+  for, and made again when the workspace folders change or a `package.mo`
+  appears or goes. The open documents in no package are analysed again then.
+- **Changes on disk** of loose files are read, as for a package group. An
+  open file keeps the editor's text; a closed one goes back to the text on
+  disk.
+- **Names**: like in a package, two loose files that declare the same name
+  make it `AMBIGUOUS_DEPENDENCY` for their dependents. Packages and loose
+  files never see each other.

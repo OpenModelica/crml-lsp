@@ -444,6 +444,75 @@ class CompletionTest {
         assertTemplate("class ${1:Name} is {\n\t$0\n};", " … is { … };", item(complete("model M is {\n  |\n};"), "class"));
     }
 
+    /** The tab stop of an operator's type: the built-in types, Boolean last. */
+    private static final java.util.function.IntFunction<String> CHOICE =
+        stop -> "${" + stop + "|Real,Integer,Clock,Event,Period,Periods,Requirement,String,Boolean|}";
+
+    @Test
+    void declaresAnOperatorUnnamedOrNamed() {
+        List<CompletionItem> items = complete(LIBRARY + "  |\n};");
+        CompletionItem unnamed = item(items, "Operator");
+        assertTemplate("Operator [ " + CHOICE.apply(1) + " ] '${2:keyword}' " + CHOICE.apply(3) + " ${4:x} = ${5:value};$0",
+            " [ … ] '…' … = …;", unnamed);
+        assertEquals("Operator [ Real ] 'keyword' Real x = value;", unnamed.getDetail());
+        CompletionItem named = item(items, "Operator …");
+        assertTemplate("Operator ${1:f} is Operator [ " + CHOICE.apply(2) + " ] '${3:keyword}' " + CHOICE.apply(4)
+                + " ${5:x} = ${6:value};$0",
+            " is Operator [ … ] '…' … = …;", named);
+        assertEquals("Operator", named.getFilterText());
+        assertEquals("Operator f is Operator [ Real ] 'keyword' Real x = value;", named.getDetail());
+        List<String> labels = labels(items);
+        assertEquals(labels.indexOf("Operator") + 1, labels.indexOf("Operator …"), labels::toString);
+        // Models declare operators too.
+        assertTrue(labels(complete("model M is {\n  |\n};")).contains("Operator …"));
+    }
+
+    @Test
+    void completesANamedOperatorAfterItsName() {
+        for (String header : List.of("Operator f is ", "Operator f is new ")) {
+            List<CompletionItem> items = complete(LIBRARY + "  " + header + "|\n};");
+            assertTemplate("Operator [ " + CHOICE.apply(1) + " ] '${2:keyword}' " + CHOICE.apply(3) + " ${4:x} = ${5:value};$0",
+                " [ … ] '…' … = …;", item(items, "Operator"));
+            assertFalse(labels(items).contains("Operator …"), "named already");
+        }
+    }
+
+    @Test
+    void declaresATemplate() {
+        CompletionItem template = item(complete(LIBRARY + "  |\n};"), "Template");
+        assertTemplate("Template '${1:keyword}' ${2:x} = ${3:value};$0", " '…' … = …;", template);
+        assertEquals("Template 'keyword' x = value;", template.getDetail());
+    }
+
+    @Test
+    void insertsOperatorsAndTemplatesThatParse() {
+        String[][] cases = {
+            {LIBRARY + "  ", "Operator"}, {LIBRARY + "  ", "Operator …"}, {LIBRARY + "  ", "Template"},
+            {LIBRARY + "  Operator f is ", "Operator"}, {LIBRARY + "  Operator f is new ", "Operator"},
+        };
+        for (String[] c : cases) {
+            String inserted = edit(item(complete(c[0] + "|\n};"), c[1])).getNewText()
+                .replaceAll("\\$\\{\\d+:([^}]*)\\}", "$1").replaceAll("\\$\\{\\d+\\|([^,|]*)[^}]*\\}", "$1")
+                .replace("$0", "");
+            String text = c[0] + inserted + "\n};";
+            assertEquals(List.of(), ParsedDocument.parse(text).errors, text);
+        }
+        // Each type offered, as the result and the parameter.
+        for (String type : CompletionEngine.OPERATOR_TYPES) {
+            String text = LIBRARY + "  Operator [ " + type + " ] 'keyword' " + type + " x = value;\n};";
+            assertEquals(List.of(), ParsedDocument.parse(text).errors, text);
+        }
+    }
+
+    @Test
+    void insertsOperatorAndTemplateKeywordsWhereTheLineGoesOnOrWithoutSnippets() {
+        assertEquals("Operator", edit(item(complete(LIBRARY + "  | [ Boolean ] 'p' Boolean b = b;\n};"), "Operator")).getNewText());
+        List<CompletionItem> plain = complete(LIBRARY + "  |\n};", new CompletionEngine.ClientSupport(false, false, false));
+        assertEquals("Operator", edit(item(plain, "Operator")).getNewText());
+        assertEquals("Template", edit(item(plain, "Template")).getNewText());
+        assertFalse(labels(plain).contains("Operator …"), labels(plain)::toString);
+    }
+
     @Test
     void declaresVariablesInClassesAndAfterConstantToo() {
         assertTemplate("Boolean ${1:name} is ${2:value};$0", " … is …;",

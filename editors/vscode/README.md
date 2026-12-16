@@ -48,7 +48,15 @@ Language support for CRML, the Common Requirement Modeling Language.
     - `class`: `class Name is { … };`;
     - a type where a declaration starts, in a model, library or class:
       `Boolean name is value;`, and for a class `Pump name is new Pump;`.
-      Where only a type is written, as in `Operator [ … ]`, the type alone.
+      Where only a type is written, as in `Operator [ … ]`, the type alone;
+    - `Operator`: `Operator [ Real ] 'keyword' Real x = value;`, with the
+      result type, a keyword, a parameter and the value. Each type is picked
+      from the built-in types (`Real`, `Integer`, `Clock`, … `Boolean`), or
+      typed over. Where an element starts, `Operator …` writes the named
+      form, `Operator f is Operator [ … ] … = value;`; after
+      `Operator f is`, `Operator` completes it;
+    - `Template`: `Template 'keyword' x = value;`, an operator from Booleans
+      to a Boolean. A template has no name, and no types are written.
   - Operators and values of the type being defined are listed first, then
     the model's own before those of libraries.
   - Details show the type and the library; the documentation shows the
@@ -106,7 +114,12 @@ Other files are seen as well, depending on where the model is:
   Files of other packages are not seen, so two packages may each have a
   library of the same name. Changes on disk, and `package.mo` files that
   appear or go, are followed.
-- **In no package**: the other open files that are in no package.
+- **In no package**: every `.crml` file of the workspace folders that is in
+  no package, open or not, in any subfolder. Hidden folders (such as `.git`)
+  and `node_modules` are skipped. Files in packages are not seen. Changes on
+  disk, `package.mo` files that appear or go, and workspace folders that are
+  added or removed are followed. A file opened without a folder sees only
+  the other open files in no package.
 
 ## Requirements
 

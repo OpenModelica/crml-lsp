@@ -1,5 +1,6 @@
 package org.openmodelica.crml.lsp;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -321,6 +322,22 @@ public class CrmlTextDocumentService implements TextDocumentService {
             System.err.println("Analysis of " + uri + " failed:");
             e.printStackTrace();
         }
+    }
+
+    /**
+     * The workspace folders: the default group reads their loose CRML files,
+     * those in no package. The open documents in no package are analysed again.
+     */
+    void workspaceFolders(List<Path> folders) {
+        List<Path> copy = new ArrayList<>(folders);
+        analysis.execute(() -> {
+            try {
+                for (String uri : groups.workspaceFolders(copy, open.keySet())) scheduleDiagnostics(uri);
+            } catch (RuntimeException e) {
+                System.err.println("Taking the workspace folders failed:");
+                e.printStackTrace();
+            }
+        });
     }
 
     /**
