@@ -195,6 +195,103 @@ class CompletionTest {
         assertEquals(List.of(), complete(HEAD + "  // Boolean r is |\n};"));
     }
 
+    // ── Members ──────────────────────────────────────────────
+
+    private static final String PLANT = String.join("\n",
+        "model Plant is ETL union {",
+        "  class Valve is {",
+        "    // Whether the valve lets the fluid through.",
+        "    Boolean open is external;",
+        "  };",
+        "  class Pump is {",
+        "    Boolean cav is external;",
+        "    Valve inlet;",
+        "    Real {} speeds is external;",
+        "  };",
+        "  class BigPump is {",
+        "    Real temp is external;",
+        "  } extends Pump;",
+        "  Pump p1 is new Pump;",
+        "  BigPump big is new BigPump;",
+        "  Pump {} pumps is external;",
+        "");
+
+    @Test
+    void proposesTheMembersOfAnObjectAfterItsDot() {
+        List<CompletionItem> items = complete(PLANT + "  Boolean r is p1.|\n};");
+        assertEquals(List.of("cav", "inlet", "speeds"), labels(items));
+        CompletionItem inlet = item(items, "inlet");
+        assertEquals(CompletionItemKind.Field, inlet.getKind());
+        assertEquals("inlet", edit(inlet).getNewText());
+        assertEquals(": Valve", inlet.getLabelDetails().getDetail());
+        assertEquals(": Real {}", item(items, "speeds").getLabelDetails().getDetail());
+    }
+
+    @Test
+    void followsThePathThroughTheClassesOfItsMembers() {
+        Map<String, String> documentation = new HashMap<>();
+        List<CompletionItem> items = complete(PLANT + "  Boolean r is p1.inlet.|\n};", CompletionEngine.ClientSupport.FULL, documentation);
+        assertEquals(List.of("open"), labels(items));
+        assertEquals("```crml\nBoolean open\n```\n\nMember of class Valve\n\nWhether the valve lets the fluid through.",
+            documentation.get((String) item(items, "open").getData()));
+    }
+
+    @Test
+    void proposesInheritedMembersAfterTheOwnOnes() {
+        Map<String, String> documentation = new HashMap<>();
+        List<CompletionItem> items = complete(PLANT + "  Boolean r is big.|\n};", CompletionEngine.ClientSupport.FULL, documentation);
+        assertEquals(List.of("cav", "inlet", "speeds", "temp"), labels(items), "sorted by name");
+        assertTrue(documentation.get((String) item(items, "cav").getData()).contains("Member of class Pump"));
+        assertTrue(documentation.get((String) item(items, "temp").getData()).contains("Member of class BigPump"));
+    }
+
+    @Test
+    void replacesTheMemberBeingTyped() {
+        CompletionItem inlet = item(complete(PLANT + "  Boolean r is p1.inl|\n};"), "inlet");
+        assertEquals(new Range(new Position(16, 18), new Position(16, 21)), edit(inlet).getRange());
+        // And inside a complete expression.
+        CompletionItem cav = item(complete(PLANT + "  Boolean r is p1.c| and true;\n};"), "cav");
+        assertEquals(new Range(new Position(16, 18), new Position(16, 19)), edit(cav).getRange());
+    }
+
+    @Test
+    void proposesElementOnlyAfterAPathThatIsASet() {
+        List<String> set = labels(complete(PLANT + "  Boolean r is and pumps.|\n};"));
+        assertEquals(List.of("cav", "inlet", "speeds", "element"), set);
+        assertFalse(labels(complete(PLANT + "  Boolean r is p1.|\n};")).contains("element"));
+        // A set member of one object makes the path a set too.
+        assertTrue(labels(complete(PLANT + "  Real r is p1.speeds.|\n};")).contains("element"));
+    }
+
+    @Test
+    void followsAClassThatRefersToItself() {
+        String text = "model Chain is {\n  class Node is {\n    Boolean v is external;\n    Node next;\n  };\n"
+            + "  Node n is new Node;\n  Boolean r is n.next.next.|\n};";
+        // v first: it is a Boolean, as r is.
+        assertEquals(List.of("v", "next"), labels(complete(text)));
+    }
+
+    @Test
+    void proposesTheMembersOfAMemberInsideAClass() {
+        String text = PLANT + "  class Station is {\n    Pump main;\n    Boolean ok is main.|\n  };\n};";
+        assertEquals(List.of("cav", "inlet", "speeds"), labels(complete(text)));
+    }
+
+    @Test
+    void proposesNoMemberWhereThePathCannotBeFollowed() {
+        assertEquals(List.of("element"), labels(complete(PLANT + "  Boolean r is nothing.|\n};")));
+        assertEquals(List.of("element"), labels(complete(PLANT + "  Boolean r is p1.cav.|\n};")), "cav is no object");
+    }
+
+    @Test
+    void readsThePathBeforeTheDotFromTheTokens() {
+        assertEquals(List.of("a", "b"), CompletionContext.pathBeforeDot("x is a . b /* c. */ ."));
+        assertEquals(List.of(), CompletionContext.pathBeforeDot("x is S.element."));
+        assertEquals(List.of(), CompletionContext.pathBeforeDot("x is (e)."));
+        assertEquals(List.of(), CompletionContext.pathBeforeDot("x is 6."));
+        assertEquals(List.of(), CompletionContext.pathBeforeDot("x is a.b"));
+    }
+
     // ── Dependencies ─────────────────────────────────────────
 
     @Test

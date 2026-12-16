@@ -144,7 +144,7 @@
           "comments": "off",
           "strings": "off"
         },
-        "editor.suggestOnTriggerCharacters": false,
+        "editor.suggestOnTriggerCharacters": true,
         "editor.wordBasedSuggestions": "off"
       },
       "editor.semanticTokenColorCustomizations": {

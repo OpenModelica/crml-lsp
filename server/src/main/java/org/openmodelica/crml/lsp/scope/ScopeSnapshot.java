@@ -2,6 +2,7 @@ package org.openmodelica.crml.lsp.scope;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -13,6 +14,7 @@ import org.openmodelica.crml.language.scope.ScopeMode;
 import org.openmodelica.crml.language.scope.Scopes;
 import org.openmodelica.crml.language.workspace.SourceMap;
 import org.openmodelica.crml.model.base.Namespace;
+import org.openmodelica.crml.model.base.PathSupport;
 import org.openmodelica.crml.model.metamodel.BuiltinType;
 import org.openmodelica.crml.model.metamodel.BuiltinTypeReference;
 import org.openmodelica.crml.model.metamodel.CRMLPackage;
@@ -91,12 +93,61 @@ public final class ScopeSnapshot {
         public final String name;
         /** The type of a value, e.g. {@code Boolean}; null for a type or if unknown. */
         public final String type;
+        /** True for a value declared as a set: {@code Pump {} pumps}. */
+        public final boolean set;
+        /**
+         * The class a value is an object, or a set of objects, of: what a path
+         * reaches through it ({@code p.member}); null for a type, or if its
+         * type is not a class.
+         */
+        public final ClassInfo cls;
+        /** The class that declares a member, which may be a superclass of the one it is reached through; else null. */
+        public final String memberOf;
         public final Source source;
 
         Declaration(String name, String type, Source source) {
+            this(name, type, false, null, null, source);
+        }
+
+        Declaration(String name, String type, boolean set, ClassInfo cls, String memberOf, Source source) {
             this.name = name;
             this.type = type;
+            this.set = set;
+            this.cls = cls;
+            this.memberOf = memberOf;
             this.source = source;
+        }
+
+        /** The type as written in a declaration: {@code Boolean}, or {@code Boolean {}} for a set; null if unknown. */
+        public String declaredType() {
+            return type == null ? null : set ? type + " {}" : type;
+        }
+    }
+
+    /**
+     * A class whose objects a value can be: its members, those it inherits
+     * included, which a path reaches with {@code .member}. Classes can refer
+     * to each other, and to themselves, through their members.
+     */
+    public static final class ClassInfo {
+        public final String name;
+        private final List<Declaration> members = new ArrayList<>();
+
+        ClassInfo(String name) {
+            this.name = name;
+        }
+
+        /** The variables of the class, its own first, then the inherited ones. */
+        public List<Declaration> members() {
+            return Collections.unmodifiableList(members);
+        }
+
+        /** The member of that name; null if there is none. */
+        public Declaration member(String name) {
+            for (Declaration member : members) {
+                if (member.name.equals(name)) return member;
+            }
+            return null;
         }
     }
 
@@ -117,6 +168,7 @@ public final class ScopeSnapshot {
     }
 
     public final List<OperatorInfo> operators;
+    /** The values, nearest first. */
     public final List<Declaration> values;
     public final List<Declaration> types;
 
@@ -144,9 +196,9 @@ public final class ScopeSnapshot {
             if (operator != enclosing) operators.add(operator(operator, root));
         }
         List<Declaration> values = new ArrayList<>();
+        Map<org.openmodelica.crml.model.metamodel.Class, ClassInfo> classes = new HashMap<>();
         for (ScopeEntry entry : list(scopes, context, namespace, CRMLPackage.Literals.VARIABLE)) {
-            Variable variable = (Variable) entry.element();
-            values.add(new Declaration(variable.getName(), typeName(variable.getDomain()), source(variable, root)));
+            values.add(value((Variable) entry.element(), root, classes));
         }
         List<Declaration> types = new ArrayList<>();
         for (ScopeEntry entry : list(scopes, context, namespace, CRMLPackage.Literals.CLASS)) {
@@ -154,6 +206,44 @@ public final class ScopeSnapshot {
         }
         return new ScopeSnapshot(Collections.unmodifiableList(operators), Collections.unmodifiableList(values),
             Collections.unmodifiableList(types));
+    }
+
+    /** The value of that name, the nearest one if several are visible; null if there is none. */
+    public Declaration value(String name) {
+        for (Declaration value : values) {
+            if (value.name.equals(name)) return value;
+        }
+        return null;
+    }
+
+    /**
+     * A variable, with the members of its class if its type is one, and so
+     * on through theirs. Each class is described once, in {@code classes}.
+     */
+    private static Declaration value(Variable variable, EObject root,
+                                     Map<org.openmodelica.crml.model.metamodel.Class, ClassInfo> classes) {
+        EObject container = variable.eContainer();
+        String memberOf = container instanceof org.openmodelica.crml.model.metamodel.Class
+            ? ((NamedEntity) container).getName() : null;
+        return new Declaration(variable.getName(), typeName(variable.getDomain()),
+            Boolean.TRUE.equals(variable.getCollection()), classInfo(PathSupport.classOf(variable), root, classes),
+            memberOf, source(variable, root));
+    }
+
+    private static ClassInfo classInfo(org.openmodelica.crml.model.metamodel.Class cls, EObject root,
+                                       Map<org.openmodelica.crml.model.metamodel.Class, ClassInfo> classes) {
+        if (cls == null) return null;
+        ClassInfo known = classes.get(cls);
+        if (known != null) return known;
+        ClassInfo info = new ClassInfo(cls.getName());
+        // Known before its members are, for the classes that refer back to it.
+        classes.put(cls, info);
+        for (NamedEntity member : cls.getMembers()) {
+            if (member instanceof Variable && member.getName() != null) {
+                info.members.add(value((Variable) member, root, classes));
+            }
+        }
+        return info;
     }
 
     /**

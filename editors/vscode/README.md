@@ -35,6 +35,9 @@ Language support for CRML, the Common Requirement Modeling Language.
     the keywords the grammar allows.
   - After `model M is` or `X union`: the libraries and models to depend on,
     inserted with their `union`.
+  - After the dot of a path, as soon as it is typed (`p1.`, `p1.inlet.`): the
+    members of the class the path reaches, inherited ones included, and
+    `element` where the path is a set.
   - Templates, to fill in with `Tab`, where a whole construct can be written
     and nothing follows on the line:
     - `model` and `library`: `model Name is { … };`, named after the file;
@@ -47,7 +50,8 @@ Language support for CRML, the Common Requirement Modeling Language.
   - Details show the type and the library; the documentation shows the
     declaration and the comment above it.
 
-  Suggestions do not pop up while typing; ask for them with `Ctrl+Space`.
+  Suggestions do not pop up while typing, but after the dot of a path; ask
+  for them with `Ctrl+Space`.
 - **Translate to Modelica**: the ▷ button of the editor title, *Translate to
   Modelica* above `model … is`, the context menus of the editor and of `.crml`
   files in the Explorer (also for several selected files), or *CRML: Translate

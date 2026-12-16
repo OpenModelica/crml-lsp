@@ -1,5 +1,10 @@
 package org.openmodelica.crml.lsp.features.completion;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.misc.IntervalSet;
@@ -30,6 +35,8 @@ final class CompletionContext {
         VALUE,
         /** A value ends here; an infix or postfix operator can follow. */
         AFTER_VALUE,
+        /** A member of what a path reaches, after its dot: {@code p1.inlet.|}. */
+        MEMBER,
         /** A type can be written here, but not a value. */
         TYPE,
         /** A dependency can be written here: {@code model M is |} or after {@code X union}. */
@@ -48,6 +55,7 @@ final class CompletionContext {
     private static final int FLATTEN = tokenType("'flatten'");
     private static final int CONSTANT = tokenType("'constant'");
     private static final int FIXED = tokenType("'fixed'");
+    private static final int DOT = tokenType("'.'");
 
     final Place place;
     /** The tokens the grammar allows where the replaced text starts. */
@@ -75,9 +83,12 @@ final class CompletionContext {
     final boolean lineEnds;
     /** The code point index of the cursor, as ANTLR and the source map count. */
     final int cursor;
+    /** Where a member is written ({@link Place#MEMBER}): the names of the path before the dot; else empty. */
+    final List<String> path;
 
     private CompletionContext(Place place, IntervalSet expected, int start, int end, int rangeEnd, String prefix,
-                              String expectedType, int cursor, boolean declaration, boolean lineEnds) {
+                              String expectedType, int cursor, boolean declaration, boolean lineEnds,
+                              List<String> path) {
         this.place = place;
         this.expected = expected;
         this.start = start;
@@ -88,18 +99,22 @@ final class CompletionContext {
         this.cursor = cursor;
         this.declaration = declaration;
         this.lineEnds = lineEnds;
+        this.path = path;
     }
 
     static CompletionContext at(ParsedDocument document, Position position) {
         int end = document.positions.offset(position);
         int cursor = document.positions.codePointIndex(end);
         if (KeywordCompletion.insideCommentOrString(document, end, false)) {
-            return new CompletionContext(Place.NONE, new IntervalSet(), end, end, end, "", null, cursor, false, false);
+            return new CompletionContext(Place.NONE, new IntervalSet(), end, end, end, "", null, cursor, false, false,
+                Collections.<String>emptyList());
         }
         int start = replacedFrom(document.text, end);
         int rangeEnd = document.text.startsWith("'", start) ? closingQuote(document.text, end) : end;
         IntervalSet expected = KeywordCompletion.expectedAtEnd(document.text.substring(0, start));
-        Place place = expected.contains(NOT) ? Place.VALUE
+        List<String> path = pathBeforeDot(document.text.substring(0, start));
+        Place place = !path.isEmpty() ? Place.MEMBER
+            : expected.contains(NOT) ? Place.VALUE
             : expected.contains(LESS) ? Place.AFTER_VALUE
             : expected.contains(BOOLEAN) ? Place.TYPE
             : expected.contains(FLATTEN) ? Place.DEPENDENCY
@@ -109,7 +124,31 @@ final class CompletionContext {
         boolean declaration = expected.contains(CONSTANT) || expected.contains(FIXED)
             || document.text.substring(0, start).matches("(?s).*\\bfixed\\s*");
         return new CompletionContext(place, expected, start, end, rangeEnd, document.text.substring(start, end),
-            declaredType(document, cursor), cursor, declaration, lineEnds(document.text, rangeEnd));
+            declaredType(document, cursor), cursor, declaration, lineEnds(document.text, rangeEnd), path);
+    }
+
+    /**
+     * The names of the path that the text ends with, followed by its dot:
+     * {@code [p1, inlet]} for {@code … p1.inlet.}; empty if the text does
+     * not end so. A path starts with a name, so not after another dot, as in
+     * {@code S.element.}, or a parenthesis, as in {@code (e).}.
+     */
+    static List<String> pathBeforeDot(String before) {
+        crmlLexer lexer = new crmlLexer(CharStreams.fromString(before));
+        lexer.removeErrorListeners();
+        List<Token> tokens = new ArrayList<>();
+        for (Token token = lexer.nextToken(); token.getType() != Token.EOF; token = lexer.nextToken()) {
+            if (token.getChannel() == Token.DEFAULT_CHANNEL) tokens.add(token);
+        }
+        int i = tokens.size() - 1;
+        if (i < 0 || tokens.get(i).getType() != DOT) return Collections.emptyList();
+        List<String> names = new ArrayList<>();
+        while (--i >= 0 && tokens.get(i).getType() == crmlLexer.IDENT) {
+            names.add(0, tokens.get(i).getText());
+            if (i == 0 || tokens.get(i - 1).getType() != DOT) return names;
+            i--;
+        }
+        return Collections.emptyList();
     }
 
     /** True if the text from {@code offset} to the end of its line is blank. */

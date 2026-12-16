@@ -15,9 +15,11 @@ import com.google.gson.JsonPrimitive;
 import org.eclipse.lsp4j.CodeLens;
 import org.eclipse.lsp4j.CodeLensParams;
 import org.eclipse.lsp4j.Command;
+import org.eclipse.lsp4j.CompletionContext;
 import org.eclipse.lsp4j.CompletionItem;
 import org.eclipse.lsp4j.CompletionList;
 import org.eclipse.lsp4j.CompletionParams;
+import org.eclipse.lsp4j.CompletionTriggerKind;
 import org.eclipse.lsp4j.DefinitionParams;
 import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.DidChangeTextDocumentParams;
@@ -141,6 +143,9 @@ public class CrmlTextDocumentService implements TextDocumentService {
         return CompletableFuture.supplyAsync(() -> {
             ParsedDocument document = parsed(uri);
             if (document == null) return Either.forRight(new CompletionList(false, new ArrayList<>()));
+            if (byMemberTrigger(params) && !CompletionEngine.atMember(document, params.getPosition())) {
+                return Either.forRight(new CompletionList(false, new ArrayList<>()));
+            }
             Map<String, String> documentation = new HashMap<>();
             List<CompletionItem> items;
             try {
@@ -153,6 +158,13 @@ public class CrmlTextDocumentService implements TextDocumentService {
             lastDocumentation = documentation;
             return Either.forRight(new CompletionList(false, items));
         }, analysis);
+    }
+
+    /** True if typing the dot asked for the completion, not the user nor typing a word. */
+    private static boolean byMemberTrigger(CompletionParams params) {
+        CompletionContext context = params.getContext();
+        return context != null && context.getTriggerKind() == CompletionTriggerKind.TriggerCharacter
+            && CompletionEngine.MEMBER_TRIGGER.equals(context.getTriggerCharacter());
     }
 
     /** Adds the documentation of an item of the last completion. */

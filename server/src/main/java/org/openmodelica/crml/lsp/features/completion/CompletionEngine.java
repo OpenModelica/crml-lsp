@@ -26,6 +26,11 @@ import org.openmodelica.crml.lsp.scope.ScopeSnapshot;
  * (from a {@link ScopeSnapshot}), the built-in expression forms, and the
  * keywords the grammar allows ({@link KeywordCompletion}).
  *
+ * <p>After the dot of a path ({@code p1.inlet.|}), the members of the class
+ * the path reaches, inherited ones included: each name is looked up in the
+ * class the previous one is declared to be (or to be a set of), as the linker
+ * does. {@code element} is proposed only if the path is a set.
+ *
  * <p>An operator is inserted with a tab stop for each operand, filled with
  * the parameter's name. Where a value can start, the operators taking an
  * operand on their left come first, with a tab stop for it too; after a
@@ -45,6 +50,21 @@ import org.openmodelica.crml.lsp.scope.ScopeSnapshot;
  * </ul>
  */
 public final class CompletionEngine {
+
+    /**
+     * The character that asks for completion as it is typed: the dot of a
+     * path, after which the members of what it reaches are proposed.
+     */
+    public static final String MEMBER_TRIGGER = ".";
+
+    /**
+     * True if a member of a path is written at {@code position}: the text
+     * before it ends with a path and its dot. A completion the dot asked for
+     * answers nothing elsewhere, e.g. after the dot of a number.
+     */
+    public static boolean atMember(ParsedDocument document, Position position) {
+        return CompletionContext.at(document, position).place == CompletionContext.Place.MEMBER;
+    }
 
     /** What the client can do, from its capabilities. */
     public static final class ClientSupport {
@@ -198,6 +218,9 @@ public final class CompletionEngine {
                     if (operator.leftOperand()) operator(operator, LEFT_OPERAND_OPERATOR, true);
                 }
                 break;
+            case MEMBER:
+                members(scope, covered);
+                break;
             case TYPE:
                 for (ScopeSnapshot.Declaration type : scope.types) {
                     CompletionItem item = declaration(type, CompletionItemKind.Class);
@@ -282,6 +305,34 @@ public final class CompletionEngine {
         return item;
     }
 
+    /**
+     * The members of the class the path reaches. If the path cannot be
+     * followed, nothing but what the grammar allows; if it can, also
+     * {@code element} only where the path is a set.
+     */
+    private void members(ScopeSnapshot scope, Set<String> covered) {
+        ScopeSnapshot.Declaration owner = scope.value(context.path.get(0));
+        boolean set = owner != null && owner.set;
+        for (String name : context.path.subList(1, context.path.size())) {
+            if (owner == null) break;
+            owner = owner.cls == null ? null : owner.cls.member(name);
+            set |= owner != null && owner.set;
+        }
+        if (owner == null || owner.cls == null) return;
+        if (!set) covered.add("element");
+        for (ScopeSnapshot.Declaration member : owner.cls.members()) {
+            CompletionItem item = new CompletionItem(member.name);
+            item.setKind(CompletionItemKind.Field);
+            item.setTextEdit(Either.forLeft(new TextEdit(range, member.name)));
+            details(item, member.declaredType(), member.source);
+            rank(item, DECLARATION, member.type, member.source.own);
+            String signature = member.declaredType() == null ? member.name : member.declaredType() + " " + member.name;
+            document(item, "```crml\n" + signature + "\n```\n\nMember of class "
+                + (member.memberOf == null ? owner.cls.name : member.memberOf), member.source);
+            items.add(item);
+        }
+    }
+
     private void constant(String value, String type) {
         CompletionItem item = new CompletionItem(value);
         item.setKind(CompletionItemKind.Constant);
@@ -351,6 +402,8 @@ public final class CompletionEngine {
         for (CompletionItem keyword : KeywordCompletion.at(document, document.positions.positionOfOffset(context.end))) {
             String word = keyword.getLabel();
             if (covered.contains(word)) continue;
+            // After a dot only a member or element: the parser, recovering, may expect more.
+            if (context.place == CompletionContext.Place.MEMBER && !"element".equals(word)) continue;
             keyword.setTextEdit(Either.forLeft(new TextEdit(range, word)));
             rank(keyword, KEYWORD, null, true);
             if (templates()) {

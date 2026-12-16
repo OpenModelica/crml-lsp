@@ -45,7 +45,7 @@ test("completes with the capabilities VS Code announces", { skip: !existsSync(JA
             } } } },
         });
     assert.equal(result.capabilities.completionProvider.resolveProvider, true);
-    assert.equal(result.capabilities.completionProvider.triggerCharacters, undefined, "completion is asked for with Ctrl+Space only");
+    assert.deepEqual(result.capabilities.completionProvider.triggerCharacters, ["."], "completion is asked for with Ctrl+Space, and by the dot of a path");
     await connection.sendNotification("initialized", {});
 
     const uri = "file:///test/C.crml";

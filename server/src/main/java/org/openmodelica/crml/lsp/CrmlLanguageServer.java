@@ -69,7 +69,7 @@ public class CrmlLanguageServer implements LanguageServer, LanguageClientAware {
         capabilities.setTextDocumentSync(TextDocumentSyncKind.Full);
         capabilities.setDocumentSymbolProvider(true);
         // Asked for explicitly (Ctrl+Space): no trigger characters.
-        capabilities.setCompletionProvider(new CompletionOptions(true, null));
+        capabilities.setCompletionProvider(new CompletionOptions(true, List.of(CompletionEngine.MEMBER_TRIGGER)));
         capabilities.setHoverProvider(true);
         capabilities.setDefinitionProvider(true);
         capabilities.setCodeLensProvider(new CodeLensOptions(false));
