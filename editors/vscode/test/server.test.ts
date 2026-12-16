@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { createMessageConnection, StreamMessageReader, StreamMessageWriter } from "vscode-jsonrpc/node";
 import { findJava, javaCandidates } from "../src/java.js";
 import { LIBRARY_SCHEME, LIBRARY_TEXT_REQUEST } from "../src/libraries.js";
-import { TRANSLATE_COMMAND, TRANSLATE_REQUEST, TranslateResult } from "../src/translation.js";
+import { ExternalsResult, EXTERNALS_REQUEST, TRANSLATE_COMMAND, TRANSLATE_REQUEST, TranslateResult } from "../src/translation.js";
 
 const EXTENSION = join(__dirname, "..");
 const JAR = join(EXTENSION, "server/crml-language-server.jar"); // copied by npm run build:server
@@ -103,6 +103,15 @@ test("translates a model to Modelica with crml/translate, and offers it above th
         { uri: "file:///test/L.crml", text: "library L is {\n};", within: "" });
     assert.equal(library.translated, false);
     assert.equal(library.message, "L is a library: only a model can be translated to Modelica.");
+
+    // The externals file, for OMEdit, of the open model; of a library too.
+    const externals = await connection.sendRequest<ExternalsResult>(EXTERNALS_REQUEST, { uri, text });
+    assert.equal(externals.exported, true, externals.message);
+    assert.match(externals.json ?? "", /^\{\n  "schema": "crml-externals\/0.1",\n  "model": "Speed",\n  "source": "Speed.crml",/);
+    assert.equal(externals.externals, 1);
+    const libraryExternals = await connection.sendRequest<ExternalsResult>(EXTERNALS_REQUEST,
+        { uri: "file:///test/L.crml", text: "library L is {\n};" });
+    assert.equal(libraryExternals.exported, true, libraryExternals.message);
 
     await connection.sendRequest("shutdown");
     await connection.sendNotification("exit");

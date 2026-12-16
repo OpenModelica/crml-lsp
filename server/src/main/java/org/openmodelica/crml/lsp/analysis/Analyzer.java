@@ -35,10 +35,12 @@ import org.openmodelica.crml.lsp.document.ParsedDocument;
 import org.openmodelica.crml.lsp.features.completion.CompletionEngine;
 import org.openmodelica.crml.lsp.features.definition.Definitions;
 import org.openmodelica.crml.lsp.features.diagnostics.Diagnostics;
+import org.openmodelica.crml.lsp.features.externals.Externals;
 import org.openmodelica.crml.lsp.features.hover.Hovers;
 import org.openmodelica.crml.lsp.features.translation.Translations;
 import org.openmodelica.crml.lsp.packages.Packages;
 import org.openmodelica.crml.lsp.scope.ScopeSnapshot;
+import org.openmodelica.crml.model.metamodel.Library;
 import org.openmodelica.crml.model.metamodel.Model;
 
 /**
@@ -297,20 +299,13 @@ public final class Analyzer {
                 "This is a library bundled with the language server: only a model can be translated to Modelica."),
                 new ArrayList<>());
         }
-        CrmlResource resource = load(uri, document);
-        if (!document.errors.isEmpty()) {
-            return new Translations.Outcome(Translations.Result.refused(
-                "The file has syntax errors; fix them first."), Diagnostics.syntax(document));
+        Checked checked = check(uri, document, "model");
+        if (checked.refusal != null) {
+            return new Translations.Outcome(Translations.Result.refused(checked.refusal), checked.diagnostics);
         }
-        workspace.resolve(resource.getURI());
+        CrmlResource resource = checked.resource;
+        List<Diagnostic> diagnostics = checked.diagnostics;
         EObject root = resource.getRoot();
-        if (root != null) lastScopes.put(uri, ScopeSnapshot.at(root));
-        workspace.validate(resource);
-        List<Diagnostic> diagnostics = Diagnostics.of(resource, document);
-        if (diagnostics.stream().anyMatch(d -> d.getSeverity() == DiagnosticSeverity.Error)) {
-            return new Translations.Outcome(Translations.Result.refused(
-                "The model has errors; fix them first."), diagnostics);
-        }
         if (!(root instanceof Model)) {
             RootHeader header = resource.getHeader();
             String what = header == null ? "The file" : header.name() + " is a " + header.kind() + ":";
@@ -358,6 +353,65 @@ public final class Analyzer {
         }
         diagnostics.addAll(Translations.diagnostics(translation.diagnostics(), resource, document));
         return new Translations.Outcome(result, diagnostics);
+    }
+
+    /**
+     * The externals file of the document, if it is a model or library without
+     * errors, as the compiler's command line writes it with
+     * {@code --externals-json}.
+     *
+     * @return what to write, or why not, and the diagnostics of the document
+     */
+    public Externals.Outcome externals(String uri, ParsedDocument document) {
+        if (isLibrary(uri)) {
+            return new Externals.Outcome(Externals.Result.refused(
+                "This is a library bundled with the language server: it has no externals to bind."), new ArrayList<>());
+        }
+        Checked checked = check(uri, document, "file");
+        if (checked.refusal != null) {
+            return new Externals.Outcome(Externals.Result.refused(checked.refusal), checked.diagnostics);
+        }
+        EObject root = checked.resource.getRoot();
+        if (!(root instanceof Library)) {
+            return new Externals.Outcome(Externals.Result.refused(
+                "The file declares no model or library."), checked.diagnostics);
+        }
+        String file = URI.decode(URI.createURI(uri).lastSegment());
+        return new Externals.Outcome(Externals.of((Library) root, file), checked.diagnostics);
+    }
+
+    /** A document checked as the compiler's command line checks it before it writes anything. */
+    private static final class Checked {
+        final CrmlResource resource;
+        final List<Diagnostic> diagnostics;
+        /** Why nothing is written: it has errors; null if it has none. */
+        final String refusal;
+
+        Checked(CrmlResource resource, List<Diagnostic> diagnostics, String refusal) {
+            this.resource = resource;
+            this.diagnostics = diagnostics;
+            this.refusal = refusal;
+        }
+    }
+
+    /**
+     * Loads, resolves and validates the document; refuses it if it has syntax
+     * errors, or errors in its object model.
+     *
+     * @param what what the document is called in the refusal: "The model has errors"
+     */
+    private Checked check(String uri, ParsedDocument document, String what) {
+        CrmlResource resource = load(uri, document);
+        if (!document.errors.isEmpty()) {
+            return new Checked(resource, Diagnostics.syntax(document), "The file has syntax errors; fix them first.");
+        }
+        workspace.resolve(resource.getURI());
+        EObject root = resource.getRoot();
+        if (root != null) lastScopes.put(uri, ScopeSnapshot.at(root));
+        workspace.validate(resource);
+        List<Diagnostic> diagnostics = Diagnostics.of(resource, document);
+        boolean errors = diagnostics.stream().anyMatch(d -> d.getSeverity() == DiagnosticSeverity.Error);
+        return new Checked(resource, diagnostics, errors ? "The " + what + " has errors; fix them first." : null);
     }
 
     /**

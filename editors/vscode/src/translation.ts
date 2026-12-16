@@ -92,3 +92,50 @@ export function outcomeMessage(fileName: string, result: TranslateResult): { war
     }
     return { warning: false, text: `${fileName} written` + (notes.length ? ` (${notes.join(", ")})` : "") };
 }
+
+// ── Externals ────────────────────────────────────────────────
+
+/** The command that exports the externals file of a model or library, for OMEdit's bindings editor. */
+export const EXPORT_EXTERNALS_COMMAND = "crml.exportExternals";
+
+/** The request of the language server; see Externals.java. */
+export const EXTERNALS_REQUEST = "crml/externals";
+
+export interface ExternalsParams {
+    uri: string;
+    /** The text to export the externals of, unsaved changes included. */
+    text: string;
+}
+
+export interface ExternalsResult {
+    /** True if there is a file to write; else message says why not. */
+    exported: boolean;
+    message?: string;
+    /** The name of the model or library. */
+    name?: string;
+    /** The text of the externals file. */
+    json?: string;
+    classes: number;
+    externals: number;
+    sets: number;
+    instances: number;
+    requirements: number;
+}
+
+/** `a/b/Name.crml` to `Name_externals.json`, as the compiler's command line names it, next to `Name.mo`. */
+export function externalsFileName(crmlPath: string): string {
+    return modelicaFileName(crmlPath).slice(0, -".mo".length) + "_externals.json";
+}
+
+/** What to tell about an externals file that was written: what it lists. */
+export function externalsMessage(fileName: string, result: ExternalsResult): string {
+    const counts: [number, string, string][] = [
+        [result.classes, "class", "classes"],
+        [result.externals, "external", "externals"],
+        [result.sets, "external set", "external sets"],
+        [result.instances, "instance", "instances"],
+        [result.requirements, "requirement", "requirements"],
+    ];
+    const listed = counts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+    return `${fileName} written` + (listed.length ? `: ${listed.join(", ")}` : ", with nothing to bind");
+}

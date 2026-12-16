@@ -29,6 +29,7 @@ import org.eclipse.lsp4j.services.TextDocumentService;
 import org.eclipse.lsp4j.services.WorkspaceService;
 import org.openmodelica.crml.lsp.analysis.Analyzer;
 import org.openmodelica.crml.lsp.features.completion.CompletionEngine;
+import org.openmodelica.crml.lsp.features.externals.Externals;
 import org.openmodelica.crml.lsp.features.semantictokens.SemanticTokensProvider;
 import org.openmodelica.crml.lsp.features.translation.Translations;
 import org.openmodelica.crml.lsp.packages.Packages;
@@ -153,6 +154,15 @@ public class CrmlLanguageServer implements LanguageServer, LanguageClientAware {
     @JsonRequest(Translations.METHOD)
     public CompletableFuture<Translations.Result> translate(Translations.Params params) {
         return documents.translate(params);
+    }
+
+    /**
+     * {@code crml/externals}: the externals file of a CRML model or library,
+     * for OMEdit's bindings editor. The client writes it; see {@link Externals}.
+     */
+    @JsonRequest(Externals.METHOD)
+    public CompletableFuture<Externals.Result> externals(Externals.Params params) {
+        return documents.externals(params);
     }
 
     /** The method of {@link #libraryText}. */

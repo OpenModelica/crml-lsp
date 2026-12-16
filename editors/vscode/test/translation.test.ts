@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+    EXPORT_EXTERNALS_COMMAND, externalsFileName, externalsMessage, ExternalsResult,
     modelicaFileName, needsRuntimeLibrary, outcomeMessage, outputFolder, TRANSLATE_COMMAND, TranslateResult,
 } from "../src/translation.js";
 
@@ -64,4 +65,30 @@ test("offers the translation in the editor title, the context menus and the comm
     for (const setting of ["crml.translation.outputFolder", "crml.translation.within"]) {
         assert.equal(manifest.contributes.configuration.properties[setting].default, "", setting);
     }
+});
+
+test("names the externals file after the CRML file, next to the Modelica file, as the compiler does", () => {
+    assert.equal(externalsFileName("/work/req/CoolingSystem_R.crml"), "CoolingSystem_R_externals.json");
+    assert.equal(externalsFileName("/work/req/Speed.CRML"), "Speed_externals.json");
+});
+
+test("says what the externals file lists", () => {
+    const none: ExternalsResult = { exported: true, classes: 0, externals: 0, sets: 0, instances: 0, requirements: 0 };
+    assert.equal(externalsMessage("M_externals.json", none), "M_externals.json written, with nothing to bind");
+    assert.equal(externalsMessage("C_externals.json", { ...none, classes: 1, sets: 1, requirements: 2 }),
+        "C_externals.json written: 1 class, 1 external set, 2 requirements");
+    assert.equal(externalsMessage("S_externals.json", { ...none, externals: 3, instances: 1 }),
+        "S_externals.json written: 3 externals, 1 instance");
+});
+
+test("offers the export of externals in the context menus and the command palette, not the editor title", () => {
+    const command = manifest.contributes.commands.find((c: { command: string }) => c.command === EXPORT_EXTERNALS_COMMAND);
+    assert.ok(command, "the command is declared");
+    assert.equal(command.category, "CRML");
+    const menus = manifest.contributes.menus;
+    const entry = (menu: string) => menus[menu].find((m: { command: string }) => m.command === EXPORT_EXTERNALS_COMMAND);
+    assert.equal(entry("explorer/context")?.when, "resourceExtname == .crml");
+    assert.equal(entry("editor/context")?.when, "resourceLangId == crml");
+    assert.equal(entry("commandPalette")?.when, "editorLangId == crml");
+    assert.equal(entry("editor/title/run"), undefined);
 });

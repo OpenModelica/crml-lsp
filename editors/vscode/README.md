@@ -67,6 +67,18 @@ Language support for CRML, the Common Requirement Modeling Language.
   - Only a model without errors is translated. What could not be translated
     is listed in *Problems*: elements of the model on the element; operators
     of a library it uses, which are translated too, as warnings on its name.
+- **Export externals**: *Export Externals* in the context menus of the
+  editor and of `.crml` files in the Explorer (also for several selected
+  files), or *CRML: Export Externals* in the command palette.
+  - Writes `Name_externals.json`, the file OMEdit's bindings editor reads:
+    the classes with their external variables and requirements, and the
+    external variables, external sets (with their size parameter), instances
+    and requirements of the model. It is the file the CRML compiler's command
+    line writes with `--externals-json`, byte for byte.
+  - It goes where the translation writes `Name.mo`: next to the CRML file, or
+    to `crml.translation.outputFolder`, and opens beside it.
+  - A model or a library without errors can be exported; unsaved changes
+    are included.
 - Comment toggling, bracket matching and auto-closing pairs.
 
 ## Libraries

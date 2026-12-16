@@ -3,7 +3,7 @@ import { LanguageClient } from "vscode-languageclient/node";
 import { lexicalTokens, TOKEN_TYPES } from "./lexical.js";
 import { LIBRARY_SCHEME, LIBRARY_TEXT_REQUEST, LibraryTextParams, missingLibraryText } from "./libraries.js";
 import { startLanguageServer } from "./server.js";
-import { registerTranslation } from "./translate.js";
+import { registerExternalsExport, registerTranslation } from "./translate.js";
 
 const legend = new vscode.SemanticTokensLegend([...TOKEN_TYPES], []);
 
@@ -64,6 +64,7 @@ export function activate(context: vscode.ExtensionContext): void {
             return client;
         })));
     registerTranslation(context, () => client, output);
+    registerExternalsExport(context, () => client, output);
     context.subscriptions.push(vscode.commands.registerCommand("crml.restartLanguageServer", async () => {
         await client?.stop();
         client = undefined;

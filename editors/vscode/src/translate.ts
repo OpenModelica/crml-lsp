@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import type { LanguageClient } from "vscode-languageclient/node";
 import {
+    EXPORT_EXTERNALS_COMMAND, externalsFileName, externalsMessage, ExternalsParams, ExternalsResult, EXTERNALS_REQUEST,
     modelicaFileName, needsRuntimeLibrary, outcomeMessage, outputFolder, RUNTIME_LIBRARY,
     TRANSLATE_COMMAND, TRANSLATE_REQUEST, TranslateParams, TranslateResult,
 } from "./translation.js";
@@ -36,6 +37,72 @@ export function registerTranslation(context: vscode.ExtensionContext, client: ()
                 }
             });
         }));
+}
+
+/**
+ * Registers the command that exports the externals file of CRML models and
+ * libraries, Name_externals.json, which OMEdit's bindings editor reads: the
+ * editor and Explorer context menus and the command palette run it. The
+ * language server builds the file as the compiler's command line does with
+ * --externals-json; the command writes it where the translation writes
+ * Name.mo (crml.translation.outputFolder), as the compiler does.
+ */
+export function registerExternalsExport(context: vscode.ExtensionContext, client: () => LanguageClient | undefined,
+                                        output: vscode.LogOutputChannel): void {
+    context.subscriptions.push(vscode.commands.registerCommand(EXPORT_EXTERNALS_COMMAND,
+        async (target?: vscode.Uri | string, selection?: vscode.Uri[]) => {
+            const server = client();
+            if (!server) {
+                vscode.window.showErrorMessage("The CRML language server is not running, so no externals can be exported. "
+                    + "See the CRML Language Server output for why.");
+                return;
+            }
+            const sources = targets(server, target, selection);
+            if (sources.length === 0) {
+                vscode.window.showInformationMessage("Open a CRML model, or select .crml files in the Explorer, to export its externals.");
+                return;
+            }
+            await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: "Exporting externals" }, async () => {
+                for (const source of sources) {
+                    await exportExternals(server, source, sources.length === 1, output);
+                }
+            });
+        }));
+}
+
+async function exportExternals(server: LanguageClient, source: vscode.Uri, open: boolean, output: vscode.LogOutputChannel): Promise<void> {
+    const name = source.path.slice(source.path.lastIndexOf("/") + 1);
+    if (source.scheme === "untitled") {
+        vscode.window.showErrorMessage(`Save ${name} first: its externals file is written next to its Modelica file.`);
+        return;
+    }
+    const params: ExternalsParams = { uri: server.code2ProtocolConverter.asUri(source), text: await text(source) };
+    let result: ExternalsResult;
+    try {
+        result = await server.sendRequest<ExternalsResult>(EXTERNALS_REQUEST, params);
+    } catch (error) {
+        output.error(`Exporting the externals of ${source.fsPath} failed: ${(error as Error).message}`);
+        vscode.window.showErrorMessage(`Exporting the externals of ${name} failed: ${(error as Error).message}`);
+        return;
+    }
+    if (!result.exported || result.json === undefined) {
+        output.info(`Externals of ${source.fsPath} not exported: ${result.message}`);
+        const choice = await vscode.window.showErrorMessage(`The externals of ${name} cannot be exported. ${result.message ?? ""}`,
+            "Show Problems");
+        if (choice) vscode.commands.executeCommand("workbench.actions.view.problems");
+        return;
+    }
+
+    const folder = target(source, vscode.workspace.getConfiguration("crml.translation", source).get<string>("outputFolder"));
+    await vscode.workspace.fs.createDirectory(folder);
+    const fileName = externalsFileName(source.path);
+    const file = vscode.Uri.joinPath(folder, fileName);
+    await vscode.workspace.fs.writeFile(file, encoder.encode(result.json));
+    output.info(`Exported the externals of ${source.fsPath} to ${file.fsPath}`);
+    if (open) {
+        await vscode.window.showTextDocument(file, { viewColumn: vscode.ViewColumn.Beside, preview: false, preserveFocus: true });
+    }
+    vscode.window.setStatusBarMessage(`$(check) ${externalsMessage(fileName, result)}`, 5000);
 }
 
 /** The .crml files to translate: the Explorer selection, the file clicked, or the active editor's. */

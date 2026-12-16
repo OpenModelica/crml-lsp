@@ -43,6 +43,7 @@ import org.openmodelica.crml.lsp.analysis.Groups;
 import org.openmodelica.crml.lsp.document.ParsedDocument;
 import org.openmodelica.crml.lsp.features.completion.CompletionEngine;
 import org.openmodelica.crml.lsp.features.completion.KeywordCompletion;
+import org.openmodelica.crml.lsp.features.externals.Externals;
 import org.openmodelica.crml.lsp.features.semantictokens.SemanticTokensProvider;
 import org.openmodelica.crml.lsp.features.symbols.DocumentSymbols;
 import org.openmodelica.crml.lsp.features.translation.Translations;
@@ -249,6 +250,31 @@ public class CrmlTextDocumentService implements TextDocumentService {
                 System.err.println("Translation of " + uri + " failed:");
                 e.printStackTrace();
                 return Translations.Result.refused("The translation failed: " + e
+                    + ". This is likely a bug of the CRML language server.");
+            } finally {
+                if (!open.containsKey(uri)) groups.close(uri, open.keySet());
+            }
+        }, analysis);
+    }
+
+    /**
+     * The externals file of a document: of the open one, or of the text the
+     * client sends. Its diagnostics are published, as for a translation; a
+     * document that is not open is then forgotten again.
+     */
+    CompletableFuture<Externals.Result> externals(Externals.Params params) {
+        return CompletableFuture.supplyAsync(() -> {
+            String uri = params.uri;
+            String text = params.text != null ? params.text : open.get(uri);
+            if (uri == null || text == null) return Externals.Result.refused("There is no CRML text to export the externals of.");
+            try {
+                Externals.Outcome outcome = groups.of(uri).externals(uri, ParsedDocument.parse(text));
+                publish(uri, outcome.diagnostics);
+                return outcome.result;
+            } catch (RuntimeException e) {
+                System.err.println("Exporting the externals of " + uri + " failed:");
+                e.printStackTrace();
+                return Externals.Result.refused("The export failed: " + e
                     + ". This is likely a bug of the CRML language server.");
             } finally {
                 if (!open.containsKey(uri)) groups.close(uri, open.keySet());
