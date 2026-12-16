@@ -94,7 +94,8 @@ test("translates a model to Modelica with crml/translate, and offers it above th
 
     const translation = await connection.sendRequest<TranslateResult>(TRANSLATE_REQUEST, { uri, text, within: "" });
     assert.equal(translation.translated, true, translation.message);
-    assert.match(translation.modelica ?? "", /^within ;\npartial model Speed\n/);
+    // Not partial: its only variable without a definition is external.
+    assert.match(translation.modelica ?? "", /^within ;\nmodel Speed\n/);
     assert.match(translation.runtimeLibrary ?? "", /^package CRMLtoModelica/);
     assert.equal(translation.errors, 0);
 

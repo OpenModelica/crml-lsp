@@ -206,7 +206,7 @@ class PackageGroupsTest {
             "Requirements", uri(a.resolve("Sub")));
         assertTrue(outcome.result.translated, outcome.result.message);
         assertEquals("A.Sub", outcome.result.within);
-        assertTrue(outcome.result.modelica.startsWith("within A.Sub;\npartial model Speed\n"), outcome.result.modelica);
+        assertTrue(outcome.result.modelica.startsWith("within A.Sub;\nmodel Speed\n"), outcome.result.modelica);
         assertTrue(outcome.result.runtimeLibrary.startsWith("within A;\npackage CRMLtoModelica"));
         assertEquals(uri(a), outcome.result.runtimeLibraryFolder);
         assertEquals(1, outcome.result.notes.size(), outcome.result.notes.toString());

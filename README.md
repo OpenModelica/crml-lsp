@@ -94,9 +94,11 @@ release yet (`0.0.2-elephant-SNAPSHOT` after `maven-0.0.1`).
 
 A snapshot changes with every push to its branch, and Gradle checks for a newer
 one once a day, so the build can break without a change here. The server needs
-the elephant branch from 2026-12-03 on (commit `dfd71a4`: the type inference
-of the object model as derived features, and the new `type … is …` syntax);
-older snapshots no longer compile it. `./gradlew build --refresh-dependencies`
+the elephant branch from 2026-12-11 on (commit `1562e8b9`: the workspace's
+`put` and `resolve(URI)` and the file's `Analysis`); older snapshots no longer
+compile it. Its tests expect the branch from 2026-12-16 on (commit `7cb405b3`:
+external sets, and a model that is `partial` only for a variable that is
+neither defined nor external). `./gradlew build --refresh-dependencies`
 fetches the latest snapshot. The *Elephant* workflow
 ([.github/workflows/elephant.yml](.github/workflows/elephant.yml)) builds and
 tests the server against the head of elephant every day, so a compiler change

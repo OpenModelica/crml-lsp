@@ -47,8 +47,8 @@ class TranslationTest {
         assertTrue(outcome.result.translated, outcome.result.message);
         assertNull(outcome.result.message);
         assertEquals("Speed", outcome.result.modelName);
-        // Partial: its external variables are inputs that something must give values.
-        assertTrue(outcome.result.modelica.startsWith("within ;\npartial model Speed\n"), outcome.result.modelica);
+        // Not partial: its only variable without a definition is external.
+        assertTrue(outcome.result.modelica.startsWith("within ;\nmodel Speed\n"), outcome.result.modelica);
         assertTrue(outcome.result.modelica.contains("end Speed;"), outcome.result.modelica);
         assertTrue(outcome.result.runtimeLibrary.startsWith("package CRMLtoModelica"));
         assertEquals(0, outcome.result.errors, outcome.diagnostics.toString());
@@ -64,7 +64,28 @@ class TranslationTest {
 
     @Test
     void placesTheClassInTheGivenPackage() {
-        assertTrue(translate(SPEED, " Requirements.Speeds ").result.modelica.startsWith("within Requirements.Speeds;\npartial model Speed\n"));
+        assertTrue(translate(SPEED, " Requirements.Speeds ").result.modelica.startsWith("within Requirements.Speeds;\nmodel Speed\n"));
+    }
+
+    @Test
+    void makesAModelPartialOnlyForAVariableThatIsNeitherDefinedNorExternal() {
+        String text = "model Limit is ETL union {\n  Real v;\n  Boolean fast is v > 6.0;\n};";
+        Translations.Outcome outcome = translate(text, "");
+        assertTrue(outcome.result.translated, outcome.result.message);
+        assertTrue(outcome.result.modelica.startsWith("within ;\npartial model Limit\n"), outcome.result.modelica);
+    }
+
+    @Test
+    void translatesAnExternalSetToASizeParameterAndAnArray() {
+        String text = "model Plant is ETL union {\n  class Pump is {\n    Boolean ok is external;\n  };\n"
+            + "  Pump {} pumps is external;\n  Boolean all is and pumps.ok;\n};";
+        Translations.Outcome outcome = translate(text, "");
+        assertTrue(outcome.result.translated, outcome.result.message);
+        assertEquals(0, outcome.result.errors, outcome.diagnostics.toString());
+        String modelica = outcome.result.modelica;
+        assertTrue(modelica.startsWith("within ;\nmodel Plant\n"), modelica);
+        assertTrue(modelica.contains("parameter Integer pumps_n(min = 0) = 0"), modelica);
+        assertTrue(modelica.contains("Pump pumps[pumps_n];"), modelica);
     }
 
     @Test

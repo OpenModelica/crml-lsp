@@ -77,6 +77,16 @@ class CompletionTest {
     }
 
     @Test
+    void readsTheDeclaredTypeAfterAnEqualsSign() {
+        // A variable can be defined with = instead of is.
+        List<String> labels = labels(complete(HEAD + "  Clock c = |\n};"));
+        assertTrue(labels.indexOf("b 'becomes true'") < labels.indexOf("P 'ensure' b"), labels::toString);
+        labels = labels(complete("model M is FORML union {\n  class K = {\n    Boolean b = external;\n"
+            + "    Periods P = external;\n    Clock c = |\n  };\n};"));
+        assertTrue(labels.indexOf("b 'becomes true'") < labels.indexOf("P 'ensure' b"), labels::toString);
+    }
+
+    @Test
     void ranksTheDocumentsOwnOperatorsFirst() {
         List<String> labels = labels(complete(HEAD
             + "  Operator [ Boolean ] 'mine' Boolean x = x;\n  Boolean r is |\n};"));

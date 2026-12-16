@@ -62,7 +62,7 @@ final class CompletionContext {
     final int rangeEnd;
     /** The text typed so far that the chosen item replaces. */
     final String prefix;
-    /** The type declared for the value being written, e.g. Boolean in {@code Boolean b is |}; null if unknown. */
+    /** The type declared for the value being written, e.g. Boolean in {@code Boolean b is |} or {@code Boolean b = |}; null if unknown. */
     final String expectedType;
     /**
      * True where a declaration of a variable starts: in a model, library or
@@ -178,7 +178,9 @@ final class CompletionContext {
         for (ParserRuleContext context = innermost(document, document.tree, cursor); context != null; context = context.getParent()) {
             if (context instanceof Var_defContext) {
                 Var_defContext variable = (Var_defContext) context;
-                return after(variable, "is", cursor) && variable.type() != null ? variable.type().getText() : null;
+                // Defined with is or, the same, =: Boolean b = |.
+                return (after(variable, "is", cursor) || after(variable, "=", cursor)) && variable.type() != null
+                    ? variable.type().getText() : null;
             }
             if (context instanceof NaturalOperatorDefContext || context instanceof ProgramOperatorDefContext) {
                 OperatorContext operator = (OperatorContext) context.getParent();
