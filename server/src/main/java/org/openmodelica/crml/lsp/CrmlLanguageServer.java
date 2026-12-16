@@ -3,15 +3,17 @@ package org.openmodelica.crml.lsp;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import org.eclipse.lsp4j.CodeLensOptions;
 import org.eclipse.lsp4j.CompletionItemCapabilities;
 import org.eclipse.lsp4j.CompletionOptions;
 import org.eclipse.lsp4j.DidChangeWatchedFilesRegistrationOptions;
 import org.eclipse.lsp4j.FileSystemWatcher;
-import org.eclipse.lsp4j.InitializedParams;
-import org.eclipse.lsp4j.MarkupKind;
 import org.eclipse.lsp4j.InitializeParams;
 import org.eclipse.lsp4j.InitializeResult;
+import org.eclipse.lsp4j.InitializedParams;
+import org.eclipse.lsp4j.MarkupKind;
 import org.eclipse.lsp4j.Registration;
 import org.eclipse.lsp4j.RegistrationParams;
 import org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions;
@@ -25,9 +27,11 @@ import org.eclipse.lsp4j.services.LanguageClientAware;
 import org.eclipse.lsp4j.services.LanguageServer;
 import org.eclipse.lsp4j.services.TextDocumentService;
 import org.eclipse.lsp4j.services.WorkspaceService;
-
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
+import org.openmodelica.crml.lsp.analysis.Analyzer;
+import org.openmodelica.crml.lsp.features.completion.CompletionEngine;
+import org.openmodelica.crml.lsp.features.semantictokens.SemanticTokensProvider;
+import org.openmodelica.crml.lsp.features.translation.Translations;
+import org.openmodelica.crml.lsp.packages.Packages;
 
 /** The CRML language server: protocol lifecycle and the services it offers. */
 public class CrmlLanguageServer implements LanguageServer, LanguageClientAware {

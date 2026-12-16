@@ -74,7 +74,7 @@ Language support for CRML, the Common Requirement Modeling Language.
 The language server comes with the ETL and FORM-L libraries, so a model can use
 them with `ETL union` or `FORML union`. These are simplified copies that the
 current grammar accepts; the differences are listed at the top of each file
-(`server/src/main/resources/org/openmodelica/crml/lsp/libraries` in the
+(`server/src/main/resources/org/openmodelica/crml/lsp/analysis/libraries` in the
 [crml-lsp repository](https://github.com/PELAB-LiU/crml-lsp)).
 Note that FORM-L declares itself `FORML`, not `FORM_L`.
 

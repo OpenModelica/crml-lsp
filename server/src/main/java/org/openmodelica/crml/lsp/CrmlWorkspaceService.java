@@ -6,7 +6,7 @@ import org.eclipse.lsp4j.services.WorkspaceService;
 
 /**
  * Workspace notifications: files changed on disk, which the server watches
- * for its package groups (a package.mo, a CRML file); see {@link Groups}.
+ * for its package groups (a package.mo, a CRML file); see {@link org.openmodelica.crml.lsp.analysis.Groups}.
  */
 public class CrmlWorkspaceService implements WorkspaceService {
     private final CrmlTextDocumentService documents;
