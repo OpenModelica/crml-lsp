@@ -17,7 +17,7 @@ import java.util.Set;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.resource.Resource;
-import org.eclipse.lsp4j.CompletionItem;
+import org.eclipse.lsp4j.CompletionList;
 import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.DiagnosticSeverity;
 import org.eclipse.lsp4j.Hover;
@@ -213,10 +213,10 @@ public final class Analyzer {
      *
      * @param documentation receives the documentation of the items, by the id in their data
      */
-    public List<CompletionItem> complete(String uri, ParsedDocument document, Position position,
-                                         CompletionEngine.ClientSupport support, Map<String, String> documentation) {
+    public CompletionList complete(String uri, ParsedDocument document, Position position,
+                                   CompletionEngine.ClientSupport support, Map<String, String> documentation) {
         CrmlResource resource = analysed(uri, document);
-        if (resource == null) return new ArrayList<>();
+        if (resource == null) return new CompletionList(false, new ArrayList<>());
         return CompletionEngine.complete(document, position, scopeAt(uri, resource, document, position),
             dependable(resource), support, documentation, rootName(uri));
     }

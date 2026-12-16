@@ -11,6 +11,7 @@ import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.CompletionItem;
 import org.eclipse.lsp4j.CompletionItemKind;
 import org.eclipse.lsp4j.CompletionItemLabelDetails;
+import org.eclipse.lsp4j.CompletionList;
 import org.eclipse.lsp4j.InsertTextFormat;
 import org.eclipse.lsp4j.MarkupContent;
 import org.eclipse.lsp4j.MarkupKind;
@@ -175,6 +176,12 @@ public final class CompletionEngine {
     /** The name a model or library template proposes. */
     private final String rootName;
     private final List<CompletionItem> items = new ArrayList<>();
+    /**
+     * True if typing on may bring new items, so the client must ask again:
+     * an object whose name starts with the word typed, but is longer, has
+     * members, which are proposed once its whole name is typed.
+     */
+    private boolean incomplete;
 
     private CompletionEngine(ParsedDocument document, CompletionContext context, ClientSupport support,
                              Map<String, String> documentation, String rootName) {
@@ -202,7 +209,7 @@ public final class CompletionEngine {
      */
     static List<CompletionItem> complete(ParsedDocument document, Position position, ScopeSnapshot scope,
                                          List<Root> roots, ClientSupport support, Map<String, String> documentation) {
-        return complete(document, position, scope, roots, support, documentation, null);
+        return complete(document, position, scope, roots, support, documentation, null).getItems();
     }
 
     /**
@@ -210,13 +217,13 @@ public final class CompletionEngine {
      * with the name a model or library template proposes, e.g. that of the
      * file; null for {@link #DEFAULT_ROOT_NAME}.
      */
-    public static List<CompletionItem> complete(ParsedDocument document, Position position, ScopeSnapshot scope,
-                                         List<Root> roots, ClientSupport support, Map<String, String> documentation,
-                                         String rootName) {
+    public static CompletionList complete(ParsedDocument document, Position position, ScopeSnapshot scope,
+                                          List<Root> roots, ClientSupport support, Map<String, String> documentation,
+                                          String rootName) {
         CompletionContext context = CompletionContext.at(document, position);
         CompletionEngine engine = new CompletionEngine(document, context, support, documentation, rootName);
         engine.collect(scope, roots);
-        return engine.items;
+        return new CompletionList(engine.incomplete, engine.items);
     }
 
     private void collect(ScopeSnapshot scope, List<Root> roots) {
@@ -228,6 +235,7 @@ public final class CompletionEngine {
                 }
                 for (ScopeSnapshot.Declaration value : scope.values) {
                     declaration(value, CompletionItemKind.Variable);
+                    pathOn(value);
                 }
                 for (String value : BOOLEAN_VALUES) {
                     if (expected(value)) {
@@ -362,6 +370,43 @@ public final class CompletionEngine {
             String signature = member.declaredType() == null ? member.name : member.declaredType() + " " + member.name;
             document(item, "```crml\n" + signature + "\n```\n\nMember of class "
                 + (member.memberOf == null ? owner.cls.name : member.memberOf), member.source);
+            items.add(item);
+            pathOn(member);
+        }
+    }
+
+    /**
+     * Where the word typed is the whole name of an object, its members too,
+     * after a dot ({@code p1.inlet} for {@code p1}), and {@code element} if it
+     * is a set; so a path goes on without typing the dot first. If the word
+     * only starts the name of such an object, the list is incomplete instead:
+     * the client asks again as the name is typed.
+     */
+    private void pathOn(ScopeSnapshot.Declaration object) {
+        if (object.cls == null || object.cls.members().isEmpty() || context.quoted()) return;
+        String word = context.prefix;
+        if (!object.name.equals(word)) {
+            if (object.name.regionMatches(true, 0, word, 0, word.length())) incomplete = true;
+            return;
+        }
+        for (ScopeSnapshot.Declaration member : object.cls.members()) {
+            String path = object.name + MEMBER_TRIGGER + member.name;
+            CompletionItem item = new CompletionItem(path);
+            item.setKind(CompletionItemKind.Field);
+            item.setTextEdit(Either.forLeft(new TextEdit(range, path)));
+            details(item, member.declaredType(), member.source);
+            rank(item, DECLARATION, member.type, member.source.own);
+            String signature = member.declaredType() == null ? member.name : member.declaredType() + " " + member.name;
+            document(item, "```crml\n" + signature + "\n```\n\nMember of class "
+                + (member.memberOf == null ? object.cls.name : member.memberOf), member.source);
+            items.add(item);
+        }
+        if (object.set) {
+            String path = object.name + MEMBER_TRIGGER + "element";
+            CompletionItem item = new CompletionItem(path);
+            item.setKind(CompletionItemKind.Keyword);
+            item.setTextEdit(Either.forLeft(new TextEdit(range, path)));
+            rank(item, KEYWORD, null, true);
             items.add(item);
         }
     }

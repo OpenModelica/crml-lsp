@@ -14,6 +14,7 @@ import java.util.stream.Collectors;
 
 import org.eclipse.lsp4j.CompletionItem;
 import org.eclipse.lsp4j.CompletionItemKind;
+import org.eclipse.lsp4j.CompletionList;
 import org.eclipse.lsp4j.InsertTextFormat;
 import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
@@ -183,7 +184,7 @@ class CompletionTest {
             // No DOM at all: the definition kind is missing.
             String broken = "M is FORML union {\n  Boolean b is external;\n  Boolean r is \n};";
             List<CompletionItem> items = ANALYZER.complete(uri, ParsedDocument.parse(broken), new Position(2, 15),
-                CompletionEngine.ClientSupport.FULL, new HashMap<>());
+                CompletionEngine.ClientSupport.FULL, new HashMap<>()).getItems();
             assertTrue(labels(items).contains("'during' b"), () -> labels(items).toString());
         } finally {
             ANALYZER.close(uri);
@@ -281,6 +282,54 @@ class CompletionTest {
     void proposesNoMemberWhereThePathCannotBeFollowed() {
         assertEquals(List.of("element"), labels(complete(PLANT + "  Boolean r is nothing.|\n};")));
         assertEquals(List.of("element"), labels(complete(PLANT + "  Boolean r is p1.cav.|\n};")), "cav is no object");
+    }
+
+    @Test
+    void goesOnWithTheMembersOfAnObjectWhoseNameIsTyped() {
+        Map<String, String> documentation = new HashMap<>();
+        CompletionList list = list(PLANT + "  Boolean r is p1|\n};", CompletionEngine.ClientSupport.FULL, documentation);
+        List<String> labels = labels(list.getItems());
+        assertTrue(labels.containsAll(List.of("p1", "p1.cav", "p1.inlet", "p1.speeds")), labels::toString);
+        assertTrue(labels.indexOf("p1") < labels.indexOf("p1.inlet"), labels::toString);
+        CompletionItem inlet = item(list.getItems(), "p1.inlet");
+        assertEquals("p1.inlet", edit(inlet).getNewText());
+        assertEquals(new Range(new Position(16, 15), new Position(16, 17)), edit(inlet).getRange(), "replacing p1");
+        assertEquals(CompletionItemKind.Field, inlet.getKind());
+        assertEquals(": Valve", inlet.getLabelDetails().getDetail());
+        assertTrue(documentation.get((String) inlet.getData()).contains("Member of class Pump"));
+        assertFalse(labels.contains("p1.element"), "p1 is no set");
+        assertFalse(labels.contains("big.cav"), "only for the name typed");
+        assertFalse(list.isIncomplete());
+    }
+
+    @Test
+    void goesOnWithTheMembersOfAMemberWhoseNameIsTyped() {
+        List<String> labels = labels(complete(PLANT + "  Boolean r is p1.inlet|\n};"));
+        // inlet.open first: it is a Boolean, as r is.
+        assertEquals(List.of("inlet.open", "inlet"), labels.stream().filter(l -> l.startsWith("inlet")).collect(Collectors.toList()));
+        // A member that is no object has nothing after it.
+        assertFalse(labels(complete(PLANT + "  Boolean r is p1.cav|\n};")).stream().anyMatch(l -> l.startsWith("cav.")));
+    }
+
+    @Test
+    void goesOnWithElementAfterASet() {
+        List<String> labels = labels(complete(PLANT + "  Boolean r is and pumps|\n};"));
+        assertTrue(labels.containsAll(List.of("pumps.cav", "pumps.element")), labels::toString);
+    }
+
+    @Test
+    void asksAgainWhileTheNameOfAnObjectIsTyped() {
+        CompletionEngine.ClientSupport full = CompletionEngine.ClientSupport.FULL;
+        // p could become p1, then p1.inlet is proposed: the client must ask again.
+        CompletionList start = list(PLANT + "  Boolean r is p|\n};", full, new HashMap<>());
+        assertTrue(start.isIncomplete());
+        assertFalse(labels(start.getItems()).contains("p1.inlet"));
+        assertTrue(list(PLANT + "  Boolean r is |\n};", full, new HashMap<>()).isIncomplete());
+        assertTrue(list(PLANT + "  Boolean r is p1.in|\n};", full, new HashMap<>()).isIncomplete());
+        // No object starts so.
+        assertFalse(list(PLANT + "  Boolean r is x|\n};", full, new HashMap<>()).isIncomplete());
+        assertFalse(list(PLANT + "  Boolean r is p1.ca|\n};", full, new HashMap<>()).isIncomplete(), "cav is no object");
+        assertFalse(list(HEAD + "  Boolean r is |\n};", full, new HashMap<>()).isIncomplete(), "no objects at all");
     }
 
     @Test
@@ -550,7 +599,7 @@ class CompletionTest {
         assertEquals(null, Analyzer.rootName("untitled:Untitled-1"));
         assertEquals("library ${1:Name} is {\n\t$0\n};",
             edit(item(CompletionEngine.complete(ParsedDocument.parse(""), new Position(0, 0), ScopeSnapshot.EMPTY,
-                List.of(), CompletionEngine.ClientSupport.FULL, new HashMap<>(), null), "library")).getNewText());
+                List.of(), CompletionEngine.ClientSupport.FULL, new HashMap<>(), null).getItems(), "library")).getNewText());
     }
 
     private static void assertTemplate(String snippet, String shape, CompletionItem item) {
@@ -595,6 +644,11 @@ class CompletionTest {
 
     static List<CompletionItem> complete(String textWithCursor, CompletionEngine.ClientSupport support,
                                          Map<String, String> documentation) {
+        return list(textWithCursor, support, documentation).getItems();
+    }
+
+    static CompletionList list(String textWithCursor, CompletionEngine.ClientSupport support,
+                               Map<String, String> documentation) {
         int cursor = textWithCursor.indexOf('|');
         String text = textWithCursor.substring(0, cursor) + textWithCursor.substring(cursor + 1);
         ParsedDocument document = ParsedDocument.parse(text);

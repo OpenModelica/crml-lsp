@@ -41,7 +41,9 @@ Language support for CRML, the Common Requirement Modeling Language.
     offered wherever `is` is, and completion continues with the value.
   - After the dot of a path, as soon as it is typed (`p1.`, `p1.inlet.`): the
     members of the class the path reaches, inherited ones included, and
-    `element` where the path is a set.
+    `element` where the path is a set. Once the whole name of an object is
+    typed (`p1`, `p1.inlet`), its members are proposed with it too
+    (`p1.cav`, `p1.inlet`), so the path goes on without typing the dot.
   - Templates, to fill in with `Tab`, where a whole construct can be written
     and nothing follows on the line:
     - `model` and `library`: `model Name is { … };`, named after the file;

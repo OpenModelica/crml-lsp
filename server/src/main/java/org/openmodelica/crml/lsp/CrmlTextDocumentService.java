@@ -148,16 +148,16 @@ public class CrmlTextDocumentService implements TextDocumentService {
                 return Either.forRight(new CompletionList(false, new ArrayList<>()));
             }
             Map<String, String> documentation = new HashMap<>();
-            List<CompletionItem> items;
+            CompletionList list;
             try {
-                items = groups.of(uri).complete(uri, document, params.getPosition(), support, documentation);
+                list = groups.of(uri).complete(uri, document, params.getPosition(), support, documentation);
             } catch (RuntimeException e) {
                 System.err.println("Completion in " + uri + " failed; proposing keywords only:");
                 e.printStackTrace();
-                items = KeywordCompletion.at(document, params.getPosition());
+                list = new CompletionList(false, KeywordCompletion.at(document, params.getPosition()));
             }
             lastDocumentation = documentation;
-            return Either.forRight(new CompletionList(false, items));
+            return Either.forRight(list);
         }, analysis);
     }
 
