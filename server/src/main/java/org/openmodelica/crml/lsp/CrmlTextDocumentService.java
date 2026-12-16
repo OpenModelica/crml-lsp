@@ -144,7 +144,8 @@ public class CrmlTextDocumentService implements TextDocumentService {
         return CompletableFuture.supplyAsync(() -> {
             ParsedDocument document = parsed(uri);
             if (document == null) return Either.forRight(new CompletionList(false, new ArrayList<>()));
-            if (byMemberTrigger(params) && !CompletionEngine.atMember(document, params.getPosition())) {
+            String trigger = triggerCharacter(params);
+            if (trigger != null && !CompletionEngine.answersTrigger(document, params.getPosition(), trigger)) {
                 return Either.forRight(new CompletionList(false, new ArrayList<>()));
             }
             Map<String, String> documentation = new HashMap<>();
@@ -161,11 +162,11 @@ public class CrmlTextDocumentService implements TextDocumentService {
         }, analysis);
     }
 
-    /** True if typing the dot asked for the completion, not the user nor typing a word. */
-    private static boolean byMemberTrigger(CompletionParams params) {
+    /** The character whose typing asked for the completion; null if the user or typing a word did. */
+    private static String triggerCharacter(CompletionParams params) {
         CompletionContext context = params.getContext();
         return context != null && context.getTriggerKind() == CompletionTriggerKind.TriggerCharacter
-            && CompletionEngine.MEMBER_TRIGGER.equals(context.getTriggerCharacter());
+            ? context.getTriggerCharacter() : null;
     }
 
     /** Adds the documentation of an item of the last completion. */

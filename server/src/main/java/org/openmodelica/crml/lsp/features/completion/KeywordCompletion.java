@@ -71,6 +71,27 @@ public final class KeywordCompletion {
         return expected;
     }
 
+    /**
+     * True if the text is the start of a CRML file, or a whole one: the
+     * parser finds nothing wrong before the end of the text.
+     */
+    static boolean viable(String text) {
+        crmlLexer lexer = new crmlLexer(CharStreams.fromString(text));
+        lexer.removeErrorListeners();
+        crmlParser parser = new crmlParser(new CommonTokenStream(lexer));
+        parser.removeErrorListeners();
+        boolean[] wrong = {false};
+        parser.addErrorListener(new BaseErrorListener() {
+            @Override
+            public void syntaxError(Recognizer<?, ?> recognizer, Object offendingSymbol, int line,
+                                    int charPositionInLine, String message, RecognitionException e) {
+                if (!(offendingSymbol instanceof Token) || ((Token) offendingSymbol).getType() != Token.EOF) wrong[0] = true;
+            }
+        });
+        parser.definition();
+        return !wrong[0];
+    }
+
     /** True if the UTF-16 offset is inside a comment, a string or a quoted keyword. */
     static boolean insideCommentOrString(ParsedDocument document, int cursor) {
         return insideCommentOrString(document, cursor, true);

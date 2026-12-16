@@ -120,7 +120,8 @@ class LifecycleTest {
         params.setCapabilities(new ClientCapabilities(null, text, null));
         CompletionOptions options = remote.initialize(params).get(10, TimeUnit.SECONDS).getCapabilities().getCompletionProvider();
         assertTrue(options.getResolveProvider());
-        assertEquals(List.of("."), options.getTriggerCharacters(), "completion is asked for explicitly, and by the dot of a path");
+        assertEquals(List.of(".", "[", "(", ","), options.getTriggerCharacters(),
+            "completion is asked for explicitly, by the dot of a path, and where a type follows");
 
         String uri = "file:///test/C.crml";
         remote.getTextDocumentService().didOpen(new DidOpenTextDocumentParams(

@@ -341,6 +341,112 @@ class CompletionTest {
         assertEquals(List.of(), CompletionContext.pathBeforeDot("x is a.b"));
     }
 
+    // ── What the grammar expects next ───────────────────────
+
+    @Test
+    void continuesAfterAWholeNameAtTheCursor() {
+        List<CompletionItem> items = complete("model M is {\n  class MyClass|\n};");
+        assertEquals(List.of("=", "is"), labels(items));
+        TextEdit is = edit(item(items, "is"));
+        assertEquals(" is", is.getNewText(), "after a space");
+        assertEquals(new Range(new Position(1, 15), new Position(1, 15)), is.getRange(), "at the cursor, MyClass stays");
+        assertEquals(" = ", edit(item(items, "=")).getNewText());
+        assertEquals(List.of("is"), labels(complete("model M|")));
+        assertTrue(labels(complete("model M is {\n  Boolean b|\n};")).containsAll(List.of("is", "=", ";")));
+    }
+
+    @Test
+    void continuesAfterAWholeKeywordInsteadOfInsertingItAgain() {
+        List<CompletionItem> items = complete("model M is {\n  class foo is|\n};");
+        assertFalse(labels(items).contains("is"), labels(items)::toString);
+        CompletionItem brace = item(items, "{");
+        assertEquals(" {\n\t$0\n};", edit(brace).getNewText());
+        assertEquals(new Range(new Position(1, 14), new Position(1, 14)), edit(brace).getRange());
+        // A value that is a keyword: what continues it.
+        List<String> afterTrue = labels(complete("model M is {\n  Boolean b is true|\n};"));
+        assertTrue(afterTrue.containsAll(List.of(";", "and", "or")), afterTrue::toString);
+        assertFalse(afterTrue.contains("true"), afterTrue::toString);
+        // A word that is the start of others too still completes to them.
+        List<String> in = labels(complete("model M is {\n  Boolean b is in|\n};"));
+        assertTrue(in.contains("integrate … on …"), in::toString);
+    }
+
+    @Test
+    void completesAWordThatCanStillGrowInstead() {
+        // Boolean is whole, but it is what the word completes to: no continuation.
+        List<String> labels = labels(complete("model M is {\n  Boolean|\n};"));
+        assertTrue(labels.contains("Boolean"), labels::toString);
+        assertFalse(labels.contains("{}"), labels::toString);
+        // Nor where the word goes on after the cursor.
+        assertEquals(List.of(), labels(complete("model M is {\n  class My|Class\n};")));
+    }
+
+    @Test
+    void opensTheBodyOfAClassOrModel() {
+        CompletionItem brace = item(complete("model M is {\n  class MyClass is |\n};"), "{");
+        assertEquals("{\n\t$0\n};", edit(brace).getNewText());
+        assertEquals(InsertTextFormat.Snippet, brace.getInsertTextFormat());
+        assertEquals("{\n\t$0\n};", edit(item(complete("model M is ETL union |\n"), "{")).getNewText());
+        CompletionEngine.ClientSupport plain = new CompletionEngine.ClientSupport(false, false, false);
+        assertEquals("{", edit(item(complete("model M is {\n  class MyClass is |\n};", plain), "{")).getNewText());
+    }
+
+    @Test
+    void endsAndClosesWhatIsOpen() {
+        assertTrue(labels(complete("model M is {\n  Boolean b is true |\n};")).contains(";"));
+        assertTrue(labels(complete("model M is {\n  Boolean b is true;\n}|")).contains(";"));
+        assertTrue(labels(complete("model M is {\n  class C is {\n    Boolean b is external;\n  |\n};")).contains("}"));
+        List<String> operator = labels(complete("library L is {\n  Operator [ Boolean |\n};"));
+        assertTrue(operator.containsAll(List.of("]", "{}")), operator::toString);
+        assertEquals(";", labels(complete("model M is {\n  Boolean b is true |\n};")).get(0), "first: it is what ends it");
+    }
+
+    @Test
+    void goesOnWithTheRestOfAnOperatorAfterItsWord() {
+        List<CompletionItem> items = complete(LIBRARY + "  Operator |\n};");
+        assertEquals(List.of("[", "f is Operator"), labels(items));
+        assertTemplate("[ " + CHOICE.apply(1) + " ] '${2:keyword}' " + CHOICE.apply(3) + " ${4:x} = ${5:value};$0",
+            " … ] '…' … = …;", item(items, "["));
+        assertTemplate("${1:f} is Operator [ " + CHOICE.apply(2) + " ] '${3:keyword}' " + CHOICE.apply(4)
+            + " ${5:x} = ${6:value};$0", " [ … ] '…' … = …;", item(items, "f is Operator"));
+        // Named already: the rest only.
+        assertEquals(List.of("["), labels(complete(LIBRARY + "  Operator f is Operator |\n};")));
+        // Without snippets, the bracket alone.
+        CompletionEngine.ClientSupport plain = new CompletionEngine.ClientSupport(false, false, false);
+        List<CompletionItem> bare = complete(LIBRARY + "  Operator |\n};", plain);
+        assertEquals(List.of("["), labels(bare));
+        assertEquals("[", edit(item(bare, "[")).getNewText());
+        assertEquals(CompletionEngine.TRIGGER_SUGGEST, item(bare, "[").getCommand().getCommand(), "then the result type");
+        // Right after the word, its templates complete it whole instead.
+        assertTrue(labels(complete(LIBRARY + "  Operator|\n};")).containsAll(List.of("Operator", "Operator …")));
+    }
+
+    @Test
+    void namesTheRootAfterTheFile() {
+        CompletionItem name = item(complete("model |"), "Completion");
+        assertTemplate("${1:Completion} is {\n\t$0\n};", " is { … };", name);
+        assertEquals("Completion", edit(item(complete("library |",
+            new CompletionEngine.ClientSupport(false, false, false)), "Completion")).getNewText());
+        assertEquals(List.of(), labels(complete("model M is {\n  class |\n};")), "only the root is named so");
+    }
+
+    @Test
+    void opensTheParenthesesOfACategoryPair() {
+        assertEquals(List.of("("), labels(complete("model M is {\n  Category k = { |\n};")));
+    }
+
+    @Test
+    void offersTheEmptySetAfterAType() {
+        CompletionItem set = item(complete("model M is {\n  Real |\n};"), "{}");
+        assertEquals("{}", edit(set).getNewText());
+    }
+
+    @Test
+    void offersNoBracketWhereAValueStarts() {
+        List<String> labels = labels(complete("model M is {\n  Boolean b is |\n};"));
+        assertFalse(labels.contains("{") || labels.contains("(") || labels.contains(";"), labels::toString);
+    }
+
     // ── Declaration headers ──────────────────────────────────
 
     private static final String LIBRARY = "library L is {\n  class Valve is {\n    Boolean open is external;\n  };\n";

@@ -33,8 +33,20 @@ Language support for CRML, the Common Requirement Modeling Language.
   - Variables, the Boolean values (`true`, `false`, `undecided`,
     `undefined`), classes, built-in forms such as `if … then … else …`, and
     the keywords the grammar allows.
+  - The punctuation the grammar expects next, where it fits: `;` to end an
+    element, `}` `]` `)` `,` to close or go on, `{` to open the body of a
+    model or class (inserting `{ … };`), `{}` for a set after a type, and
+    `[` `(` to open. After `Operator`, `[` inserts the rest of the operator,
+    and `f is Operator` the rest of a named one.
+  - After `model`, `library` or `package`: the name of the file, with the
+    body (`Name is { … };`).
+  - Right after a whole name, e.g. `class MyClass|`: what follows it
+    (` is`, ` =`), inserted after a space; the name stays.
   - After `model M is` or `X union`: the libraries and models to depend on,
     inserted with their `union`.
+  - In the header of an operator, as soon as `[`, `(` or `,` is typed where
+    a type follows (`Operator [`, `(Boolean a,`): the types. Elsewhere these
+    characters ask for nothing.
   - In the header of an operator or template: a new quoted keyword
     (`'keyword'`, to rename), `=` once the header has a parameter or keyword,
     and the types, which insert a parameter (`Boolean name`). `=` is also

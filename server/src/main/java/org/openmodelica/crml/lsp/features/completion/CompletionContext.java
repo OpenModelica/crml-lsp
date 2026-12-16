@@ -179,6 +179,18 @@ final class CompletionContext {
         return new Range(document.positions.positionOfOffset(start), document.positions.positionOfOffset(rangeEnd));
     }
 
+    /** The type of the last token of the text that the parser reads, not a comment or blank; 0 if none. */
+    static int lastTokenType(String text) {
+        crmlLexer lexer = new crmlLexer(org.antlr.v4.runtime.CharStreams.fromString(text));
+        lexer.removeErrorListeners();
+        int last = 0;
+        for (org.antlr.v4.runtime.Token token = lexer.nextToken(); token.getType() != org.antlr.v4.runtime.Token.EOF;
+             token = lexer.nextToken()) {
+            if (token.getChannel() == org.antlr.v4.runtime.Token.DEFAULT_CHANNEL) last = token.getType();
+        }
+        return last;
+    }
+
     /** True if the text ends inside {@code flatten { A, B,}, where a name is written next. */
     private static boolean inFlatten(String before) {
         return before.matches("(?s).*\\bflatten\\s*\\{(\\s*[A-Za-z_][A-Za-z0-9_]*\\s*,)*\\s*");
@@ -296,7 +308,8 @@ final class CompletionContext {
         return between.trim().isEmpty();
     }
 
-    private static int tokenType(String literal) {
+    /** The token type of a literal of the grammar, quoted as ANTLR names it: {@code "'{'"}. */
+    static int tokenType(String literal) {
         for (int type = 1; type <= crmlLexer.VOCABULARY.getMaxTokenType(); type++) {
             if (literal.equals(crmlLexer.VOCABULARY.getLiteralName(type))) return type;
         }

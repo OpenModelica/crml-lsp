@@ -23,6 +23,8 @@ import org.openmodelica.crml.lsp.document.ParsedDocument;
 import org.openmodelica.crml.lsp.document.Vocabulary;
 import org.openmodelica.crml.lsp.scope.ScopeSnapshot;
 
+import crml.language.grammar.crmlLexer;
+
 /**
  * The completion items at a cursor: the operators, values and types in scope
  * (from a {@link ScopeSnapshot}), the built-in expression forms, and the
@@ -65,12 +67,31 @@ public final class CompletionEngine {
     public static final String MEMBER_TRIGGER = ".";
 
     /**
+     * The characters that ask for completion as they are typed: the dot of a
+     * path, and the brackets and comma after which a type is written, in an
+     * operator header ({@code Operator [}, {@code (Boolean a,}).
+     */
+    public static final List<String> TRIGGER_CHARACTERS = List.of(MEMBER_TRIGGER, "[", "(", ",");
+
+    /**
      * True if a member of a path is written at {@code position}: the text
      * before it ends with a path and its dot. A completion the dot asked for
      * answers nothing elsewhere, e.g. after the dot of a number.
      */
     public static boolean atMember(ParsedDocument document, Position position) {
         return CompletionContext.at(document, position).place == CompletionContext.Place.MEMBER;
+    }
+
+    /**
+     * True if typing {@code character} just before {@code position} is
+     * answered: the dot where a member is written, the others where a type
+     * is. Elsewhere, e.g. the parenthesis of an expression, typing goes on
+     * undisturbed: a list opened there would take the Enter of a new line.
+     */
+    public static boolean answersTrigger(ParsedDocument document, Position position, String character) {
+        if (MEMBER_TRIGGER.equals(character)) return atMember(document, position);
+        return TRIGGER_CHARACTERS.contains(character)
+            && CompletionContext.at(document, position).place == CompletionContext.Place.TYPE;
     }
 
     /** What the client can do, from its capabilities. */
@@ -158,6 +179,39 @@ public final class CompletionEngine {
         "Real", "Integer", "Clock", "Event", "Period", "Periods", "Requirement", "String", "Boolean");
     private static final String OPERATOR_SHAPE = " [ … ] '…' … = …;";
 
+    /** A punctuation mark of the grammar offered where it is expected. */
+    private static final class Punctuation {
+        final String text;
+        final int type;
+        final String detail;
+
+        Punctuation(String text, String detail) {
+            this.text = text;
+            this.type = CompletionContext.tokenType("'" + text + "'");
+            this.detail = detail;
+        }
+    }
+
+    private static final List<Punctuation> PUNCTUATION = Arrays.asList(
+        new Punctuation(";", "ends the element"),
+        new Punctuation(",", "the next one follows"),
+        new Punctuation("]", "closes the bracket"),
+        new Punctuation(")", "closes the parenthesis"),
+        new Punctuation("}", "closes the braces"),
+        new Punctuation("{", "opens braces"),
+        new Punctuation("[", "opens a bracket"),
+        new Punctuation("(", "opens a parenthesis"));
+    private static final int LEFT_BRACKET = CompletionContext.tokenType("'['");
+    private static final int OPERATOR_TOKEN = CompletionContext.tokenType("'Operator'");
+    /** The words a file starts with, before the name of its model, library or package. */
+    private static final Set<Integer> DEFINITION_TYPES = new HashSet<>(Arrays.asList(
+        CompletionContext.tokenType("'model'"), CompletionContext.tokenType("'library'"),
+        CompletionContext.tokenType("'package'")));
+    private static final int LEFT_BRACE = CompletionContext.tokenType("'{'");
+    /** The tokens after which a brace opens a body: {@code class C is {}, {@code model M is ETL union {}. */
+    private static final Set<Integer> BODY_OPENERS = new HashSet<>(Arrays.asList(
+        CompletionContext.tokenType("'is'"), CompletionContext.tokenType("'='"), CompletionContext.tokenType("'union'")));
+
     // Groups, in the order they are listed.
     private static final int LEFT_OPERAND_OPERATOR = 0;
     /** In a declaration header, what continues it: {@code =}, a new quoted keyword. */
@@ -223,6 +277,64 @@ public final class CompletionEngine {
         CompletionContext context = CompletionContext.at(document, position);
         CompletionEngine engine = new CompletionEngine(document, context, support, documentation, rootName);
         engine.collect(scope, roots);
+        CompletionList list = new CompletionList(engine.incomplete, engine.items);
+        if (engine.wordIsWhole()) {
+            CompletionList after = afterWord(document, position, context, scope, roots, support, documentation, rootName);
+            // Choosing the word itself again would change nothing.
+            list.getItems().removeIf(engine::insertsTheWord);
+            list.getItems().addAll(after.getItems());
+            list.setIsIncomplete(list.isIncomplete() || after.isIncomplete());
+        }
+        return list;
+    }
+
+    /**
+     * True if the word before the cursor is written whole: it ends at the
+     * cursor, and no item completes it to more than it is, e.g. the name in
+     * {@code class MyClass|} or the keyword in {@code class MyClass is|}.
+     * What follows it is proposed then instead.
+     */
+    private boolean wordIsWhole() {
+        String word = context.prefix;
+        if (word.isEmpty() || context.quoted() || context.place == CompletionContext.Place.NONE) return false;
+        if (context.rangeEnd > context.end) return false;
+        if (context.end < document.text.length() && KeywordCompletion.isWordChar(document.text.charAt(context.end))) {
+            return false;
+        }
+        for (CompletionItem item : items) {
+            if (insertsTheWord(item)) continue;
+            String filter = item.getFilterText() != null ? item.getFilterText() : item.getLabel();
+            if (filter.regionMatches(true, 0, word, 0, word.length())) return false;
+        }
+        return true;
+    }
+
+    /** True if the item inserts just the word being typed, as it is: {@code is} for {@code class C is|}. */
+    private boolean insertsTheWord(CompletionItem item) {
+        TextEdit edit = item.getTextEdit() == null ? null : item.getTextEdit().getLeft();
+        return edit != null && edit.getNewText().equals(context.prefix) && context.rangeEnd == context.end;
+    }
+
+    /**
+     * What may follow the whole word before the cursor, as after a blank: the
+     * items insert at the cursor, after a space ({@code class MyClass| } →
+     * {@code class MyClass is}).
+     */
+    private static CompletionList afterWord(ParsedDocument document, Position position, CompletionContext context,
+                                            ScopeSnapshot scope, List<Root> roots, ClientSupport support,
+                                            Map<String, String> documentation, String rootName) {
+        String text = document.text.substring(0, context.end) + " " + document.text.substring(context.end);
+        ParsedDocument spaced = ParsedDocument.parse(text);
+        CompletionContext after = CompletionContext.at(spaced, spaced.positions.positionOfOffset(context.end + 1));
+        CompletionEngine engine = new CompletionEngine(spaced, after, support, documentation, rootName);
+        engine.collect(scope, roots);
+        Range cursor = new Range(position, position);
+        for (CompletionItem item : engine.items) {
+            TextEdit edit = item.getTextEdit() == null ? null : item.getTextEdit().getLeft();
+            String inserted = edit != null ? edit.getNewText() : item.getInsertText() != null ? item.getInsertText() : item.getLabel();
+            item.setTextEdit(Either.forLeft(new TextEdit(cursor, " " + inserted)));
+            item.setInsertText(null);
+        }
         return new CompletionList(engine.incomplete, engine.items);
     }
 
@@ -281,6 +393,8 @@ public final class CompletionEngine {
         if (context.quoted()) return;
         if (context.header) userKeyword();
         if (context.expected.contains(CompletionContext.EQUALS)) equalsSign();
+        punctuation();
+        rootName();
         keywords(covered);
     }
 
@@ -514,6 +628,91 @@ public final class CompletionEngine {
         item.setDetail("the definition follows");
         item.setCommand(new Command("Suggest", TRIGGER_SUGGEST));
         rank(item, SYNTAX, null, true);
+        items.add(item);
+    }
+
+    /**
+     * The punctuation the grammar expects next that ends or opens a part:
+     * {@code ;} {@code ,} {@code ]} {@code )} {@code }} and {@code {}. Not
+     * where a value starts, where brackets start a value instead, nor after a
+     * dot. A {@code {} that opens a model or class body inserts the block; one
+     * that can only be closed again, the empty set of a type, inserts {@code {}}.
+     * Only marks that fit are offered: the parser's expectations are approximate.
+     */
+    private void punctuation() {
+        if (context.place == CompletionContext.Place.VALUE || context.place == CompletionContext.Place.MEMBER) return;
+        // A word being typed is completed, not replaced by a mark; after a whole one, see afterWord.
+        if (!context.prefix.isEmpty()) return;
+        String before = document.text.substring(0, context.start);
+        for (Punctuation mark : PUNCTUATION) {
+            if (!context.expected.contains(mark.type)) continue;
+            String text = mark.text;
+            String detail = mark.detail;
+            boolean body = false;
+            if (mark.type == LEFT_BRACE) {
+                body = context.place == CompletionContext.Place.DEPENDENCY
+                    || BODY_OPENERS.contains(CompletionContext.lastTokenType(before));
+                if (!body && !KeywordCompletion.viable(before + text)) {
+                    // A brace only closed again: the empty set of a type.
+                    text = "{}";
+                    detail = "a set of the type";
+                }
+            }
+            // The parser's expectations are approximate: the mark must fit.
+            if (!body && !KeywordCompletion.viable(before + text)) continue;
+            CompletionItem item = new CompletionItem(text);
+            item.setKind(CompletionItemKind.Keyword);
+            item.setTextEdit(Either.forLeft(new TextEdit(range, text)));
+            item.setDetail(detail);
+            if (body && templates()) {
+                item.setKind(CompletionItemKind.Snippet);
+                template(item, "{\n\t$0\n};", " … };", "{\n  …\n};");
+            }
+            boolean operator = mark.type == LEFT_BRACKET && CompletionContext.lastTokenType(before) == OPERATOR_TOKEN;
+            if (operator && templates()) operatorRest(item);
+            // The bracket alone: the result type is completed next.
+            else if (operator) item.setCommand(new Command("Suggest", TRIGGER_SUGGEST));
+            rank(item, SYNTAX, null, true);
+            items.add(item);
+            // Operator |, where an element starts: the operator may be named first.
+            if (operator && templates() && context.expected.contains(crmlLexer.IDENT)) namedOperatorRest();
+        }
+    }
+
+    /** Makes the {@code [} after {@code Operator} insert the rest of the operator, as its template does. */
+    private void operatorRest(CompletionItem item) {
+        item.setKind(CompletionItemKind.Snippet);
+        template(item, operatorSnippet(1), " … ] '…' … = …;", operatorShown());
+    }
+
+    /** After {@code Operator}, the rest of a named operator: {@code f is Operator [ … ] … = …;}. */
+    private void namedOperatorRest() {
+        CompletionItem item = new CompletionItem(OPERATOR_NAME + " is " + OPERATOR_WORD);
+        item.setKind(CompletionItemKind.Snippet);
+        template(item, "${1:" + OPERATOR_NAME + "} is " + OPERATOR_WORD + " " + operatorSnippet(2), OPERATOR_SHAPE,
+            OPERATOR_NAME + " is " + OPERATOR_WORD + " " + operatorShown());
+        rank(item, SYNTAX, null, true);
+        items.add(item);
+    }
+
+    /**
+     * After {@code model}, {@code library} or {@code package} at the start of
+     * the file: the name, the file's by convention, with the body if the
+     * line ends there ({@code Name is { … };}).
+     */
+    private void rootName() {
+        if (!context.prefix.isEmpty() || context.quoted() || !context.expected.contains(crmlLexer.IDENT)) return;
+        if (!DEFINITION_TYPES.contains(CompletionContext.lastTokenType(document.text.substring(0, context.start)))) return;
+        CompletionItem item = new CompletionItem(rootName);
+        item.setKind(CompletionItemKind.Module);
+        item.setTextEdit(Either.forLeft(new TextEdit(range, rootName)));
+        item.setDetail("the name of the file");
+        if (templates()) {
+            item.setKind(CompletionItemKind.Snippet);
+            template(item, "${1:" + escape(rootName) + "} is {\n\t$0\n};", " is { … };",
+                rootName + " is {\n  …\n};");
+        }
+        rank(item, DECLARATION, null, true);
         items.add(item);
     }
 
