@@ -35,6 +35,10 @@ Language support for CRML, the Common Requirement Modeling Language.
     the keywords the grammar allows.
   - After `model M is` or `X union`: the libraries and models to depend on,
     inserted with their `union`.
+  - In the header of an operator or template: a new quoted keyword
+    (`'keyword'`, to rename), `=` once the header has a parameter or keyword,
+    and the types, which insert a parameter (`Boolean name`). `=` is also
+    offered wherever `is` is, and completion continues with the value.
   - After the dot of a path, as soon as it is typed (`p1.`, `p1.inlet.`): the
     members of the class the path reaches, inherited ones included, and
     `element` where the path is a set.

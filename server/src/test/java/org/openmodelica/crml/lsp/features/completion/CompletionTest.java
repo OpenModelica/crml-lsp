@@ -292,6 +292,87 @@ class CompletionTest {
         assertEquals(List.of(), CompletionContext.pathBeforeDot("x is a.b"));
     }
 
+    // ── Declaration headers ──────────────────────────────────
+
+    private static final String LIBRARY = "library L is {\n  class Valve is {\n    Boolean open is external;\n  };\n";
+
+    @Test
+    void continuesAnOperatorHeaderWithEqualsAKeywordOrAParameter() {
+        List<CompletionItem> items = complete(LIBRARY + "  Operator [ Boolean ] 'during' Boolean b |\n};");
+        List<String> labels = labels(items);
+        assertEquals(List.of("'keyword'", "="), labels.subList(0, 2), labels::toString);
+        assertTrue(labels.containsAll(List.of("Valve", "Boolean", "Periods")), labels::toString);
+
+        CompletionItem equals = item(items, "=");
+        assertEquals("= ", edit(equals).getNewText());
+        assertEquals(CompletionEngine.TRIGGER_SUGGEST, equals.getCommand().getCommand(), "then the value is completed");
+        CompletionItem keyword = item(items, "'keyword'");
+        assertEquals("'${1:keyword}'", edit(keyword).getNewText());
+        assertEquals(InsertTextFormat.Snippet, keyword.getInsertTextFormat());
+        assertEquals("'", keyword.getFilterText());
+        // A type starts a parameter, of a built-in type or a class in scope.
+        assertEquals("Boolean ${1:name}", edit(item(items, "Boolean")).getNewText());
+        assertEquals("Valve ${1:name}", edit(item(items, "Valve")).getNewText());
+    }
+
+    @Test
+    void offersEqualsOnlyOnceTheHeaderHasAParameterOrKeyword() {
+        List<String> afterKeyword = labels(complete(LIBRARY + "  Operator [ Clock ] Boolean b 'becomes true' |\n};"));
+        assertTrue(afterKeyword.containsAll(List.of("=", "'keyword'", "Boolean")), afterKeyword::toString);
+        List<String> empty = labels(complete(LIBRARY + "  Operator [ Boolean ] |\n};"));
+        assertTrue(empty.containsAll(List.of("'keyword'", "Boolean")), empty::toString);
+        assertFalse(empty.contains("="), empty::toString);
+    }
+
+    @Test
+    void offersNothingNewWhereTheHeaderNeedsANameOrTheResultType() {
+        // The name of a parameter: anything.
+        List<String> name = labels(complete(LIBRARY + "  Operator [ Boolean ] 'during' Boolean |\n};"));
+        assertFalse(name.contains("=") || name.contains("'keyword'"), name::toString);
+        // The result type: a type alone, not a parameter.
+        List<CompletionItem> result = complete(LIBRARY + "  Operator [ |\n};");
+        assertFalse(labels(result).contains("'keyword'"), labels(result)::toString);
+        assertEquals("Boolean", edit(item(result, "Boolean")).getNewText());
+    }
+
+    @Test
+    void continuesATemplateHeaderWithAKeywordThenEquals() {
+        List<String> start = labels(complete(LIBRARY + "  Template |\n};"));
+        assertTrue(start.contains("'keyword'"), start::toString);
+        assertFalse(start.contains("="), start::toString);
+        List<String> after = labels(complete(LIBRARY + "  Template b1 'implies' |\n};"));
+        assertTrue(after.containsAll(List.of("'keyword'", "=")), after::toString);
+    }
+
+    @Test
+    void offersEqualsAfterTheParametersOfAProgramStyleOperator() {
+        List<String> labels = labels(complete(LIBRARY + "  Operator f is Operator [ Boolean ] (Boolean a) |\n};"));
+        assertEquals(List.of("="), labels);
+    }
+
+    @Test
+    void offersEqualsWithIsWhereAVariableIsDefined() {
+        List<String> labels = labels(complete("model M is {\n  Boolean b |\n};"));
+        assertTrue(labels.containsAll(List.of("=", "is")), labels::toString);
+        assertFalse(labels.contains("'keyword'"), labels::toString);
+    }
+
+    @Test
+    void offersNoNewKeywordInsideAnExpression() {
+        List<String> labels = labels(complete(HEAD + "  Boolean r is |\n};"));
+        assertFalse(labels.contains("'keyword'") || labels.contains("="), labels::toString);
+        labels = labels(complete(HEAD + "  Operator [ Boolean ] 'twice' Boolean x = |;\n};"));
+        assertFalse(labels.contains("'keyword'") || labels.contains("="), labels::toString);
+    }
+
+    @Test
+    void insertsPlainHeaderItemsForClientsWithoutSnippets() {
+        List<CompletionItem> items = complete(LIBRARY + "  Operator [ Boolean ] 'during' Boolean b |\n};",
+            new CompletionEngine.ClientSupport(false, false, false));
+        assertEquals("'keyword'", edit(item(items, "'keyword'")).getNewText());
+        assertEquals("Boolean", edit(item(items, "Boolean")).getNewText(), "no parameter template");
+    }
+
     // ── Dependencies ─────────────────────────────────────────
 
     @Test

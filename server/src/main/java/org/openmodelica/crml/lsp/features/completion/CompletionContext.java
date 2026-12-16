@@ -56,6 +56,8 @@ final class CompletionContext {
     private static final int CONSTANT = tokenType("'constant'");
     private static final int FIXED = tokenType("'fixed'");
     private static final int DOT = tokenType("'.'");
+    /** The token that starts a definition or a binding; never an operator, unlike {@code ==}. */
+    static final int EQUALS = tokenType("'='");
 
     final Place place;
     /** The tokens the grammar allows where the replaced text starts. */
@@ -85,6 +87,12 @@ final class CompletionContext {
     final int cursor;
     /** Where a member is written ({@link Place#MEMBER}): the names of the path before the dot; else empty. */
     final List<String> path;
+    /**
+     * True in the header of an operator or a template, where a new quoted
+     * keyword can be written ({@code Operator [ Boolean ] 'during' |}). In an
+     * expression a quoted keyword calls an operator instead.
+     */
+    final boolean header;
 
     private CompletionContext(Place place, IntervalSet expected, int start, int end, int rangeEnd, String prefix,
                               String expectedType, int cursor, boolean declaration, boolean lineEnds,
@@ -100,6 +108,7 @@ final class CompletionContext {
         this.declaration = declaration;
         this.lineEnds = lineEnds;
         this.path = path;
+        this.header = expected.contains(crmlLexer.USER_KEYWORD) && (place == Place.TYPE || place == Place.OTHER);
     }
 
     static CompletionContext at(ParsedDocument document, Position position) {

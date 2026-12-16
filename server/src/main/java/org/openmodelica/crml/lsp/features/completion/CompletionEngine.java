@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.lsp4j.Command;
 import org.eclipse.lsp4j.CompletionItem;
 import org.eclipse.lsp4j.CompletionItemKind;
 import org.eclipse.lsp4j.CompletionItemLabelDetails;
@@ -48,6 +49,11 @@ import org.openmodelica.crml.lsp.scope.ScopeSnapshot;
  *     after the file;</li>
  * <li>{@code class}: {@code class ${Name} is { … };}.</li>
  * </ul>
+ *
+ * <p>Where a definition or binding can start, {@code =} (as {@code is}). In
+ * the header of an operator or template, a new quoted keyword
+ * {@code '${keyword}'}; in an operator's, a type inserts a parameter of that
+ * type, {@code Boolean ${name}}.
  */
 public final class CompletionEngine {
 
@@ -130,8 +136,15 @@ public final class CompletionEngine {
     /** The value of a variable in a declaration template, if its type is not a class. */
     static final String VALUE = "value";
 
+    /** The command that asks the client for completion again, e.g. for the value after an inserted {@code =}. */
+    static final String TRIGGER_SUGGEST = "editor.action.triggerSuggest";
+    /** The keyword a quoted keyword template proposes. */
+    static final String KEYWORD_NAME = "keyword";
+
     // Groups, in the order they are listed.
     private static final int LEFT_OPERAND_OPERATOR = 0;
+    /** In a declaration header, what continues it: {@code =}, a new quoted keyword. */
+    private static final int SYNTAX = 1;
     private static final int OPERATOR = 1;
     private static final int DECLARATION = 2;
     private static final int FORM = 3;
@@ -226,6 +239,7 @@ public final class CompletionEngine {
                     CompletionItem item = declaration(type, CompletionItemKind.Class);
                     // The types in scope are classes: an object is made with new.
                     if (templates() && context.declaration) declarationTemplate(item, type.name, "new " + type.name);
+                    else if (parameters()) parameterTemplate(item, type.name);
                     covered.add(type.name);
                 }
                 break;
@@ -240,7 +254,10 @@ public final class CompletionEngine {
             case NONE:
                 return;
         }
-        if (!context.quoted()) keywords(covered);
+        if (context.quoted()) return;
+        if (context.header) userKeyword();
+        if (context.expected.contains(CompletionContext.EQUALS)) equalsSign();
+        keywords(covered);
     }
 
     private boolean expected(String keyword) {
@@ -413,7 +430,56 @@ public final class CompletionEngine {
                     blockTemplate(keyword, word, "class".equals(word) ? DEFAULT_ROOT_NAME : rootName);
                 }
             }
+            if (keyword.getKind() == CompletionItemKind.Class && parameters()) parameterTemplate(keyword, word);
             items.add(keyword);
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Declaration headers
+    // ---------------------------------------------------------------------
+
+    /** {@code =}, which starts the definition: inserted with a space, then completion is asked for again, for the value. */
+    private void equalsSign() {
+        CompletionItem item = new CompletionItem("=");
+        item.setKind(CompletionItemKind.Keyword);
+        item.setTextEdit(Either.forLeft(new TextEdit(range, "= ")));
+        item.setDetail("the definition follows");
+        item.setCommand(new Command("Suggest", TRIGGER_SUGGEST));
+        rank(item, SYNTAX, null, true);
+        items.add(item);
+    }
+
+    /** A new quoted keyword of the operator or template being declared, to name. */
+    private void userKeyword() {
+        CompletionItem item = new CompletionItem("'" + KEYWORD_NAME + "'");
+        item.setKind(CompletionItemKind.Snippet);
+        item.setFilterText("'");
+        insert(item, "'${1:" + KEYWORD_NAME + "}'", "'" + KEYWORD_NAME + "'");
+        if (support.labelDetails) {
+            CompletionItemLabelDetails details = new CompletionItemLabelDetails();
+            details.setDescription("new keyword");
+            item.setLabelDetails(details);
+        }
+        item.setDetail("a quoted keyword of the operator, e.g. 'during'");
+        rank(item, SYNTAX, null, true);
+        items.add(item);
+    }
+
+    /** True if a type starts a parameter: in an operator header, for clients that take snippets. */
+    private boolean parameters() {
+        return support.snippets && context.header && context.place == CompletionContext.Place.TYPE;
+    }
+
+    /** Makes the item of a type insert a parameter of that type: {@code Boolean ${name}}. */
+    private void parameterTemplate(CompletionItem item, String type) {
+        item.setInsertTextFormat(InsertTextFormat.Snippet);
+        item.setTextEdit(Either.forLeft(new TextEdit(range, escape(type) + " ${1:" + VARIABLE_NAME + "}")));
+        if (support.labelDetails) {
+            CompletionItemLabelDetails details = item.getLabelDetails() == null
+                ? new CompletionItemLabelDetails() : item.getLabelDetails();
+            details.setDetail(" …");
+            item.setLabelDetails(details);
         }
     }
 
