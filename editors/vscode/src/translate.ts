@@ -56,10 +56,12 @@ async function translate(server: LanguageClient, source: vscode.Uri, open: boole
         return;
     }
     const settings = vscode.workspace.getConfiguration("crml.translation", source);
+    const folder = target(source, settings.get<string>("outputFolder"));
     const params: TranslateParams = {
         uri: server.code2ProtocolConverter.asUri(source),
         text: await text(source),
         within: settings.get<string>("within") ?? "",
+        outputFolder: server.code2ProtocolConverter.asUri(folder),
     };
 
     let result: TranslateResult;
@@ -78,12 +80,15 @@ async function translate(server: LanguageClient, source: vscode.Uri, open: boole
         return;
     }
 
-    const folder = target(source, settings.get<string>("outputFolder"));
     await vscode.workspace.fs.createDirectory(folder);
     const modelica = vscode.Uri.joinPath(folder, modelicaFileName(source.path));
     await vscode.workspace.fs.writeFile(modelica, encoder.encode(result.modelica));
-    output.info(`Translated ${source.fsPath} to ${modelica.fsPath}`);
-    if (result.runtimeLibrary !== undefined) await writeRuntimeLibrary(folder, result.runtimeLibrary, output);
+    output.info(`Translated ${source.fsPath} to ${modelica.fsPath}` + (result.within ? `, within ${result.within}` : ""));
+    for (const note of result.notes ?? []) output.warn(note);
+    if (result.runtimeLibrary !== undefined) {
+        const libraryFolder = result.runtimeLibraryFolder ? server.protocol2CodeConverter.asUri(result.runtimeLibraryFolder) : folder;
+        await writeRuntimeLibrary(libraryFolder, result.runtimeLibrary, output);
+    }
 
     const fileName = modelicaFileName(source.path);
     const outcome = outcomeMessage(fileName, result);

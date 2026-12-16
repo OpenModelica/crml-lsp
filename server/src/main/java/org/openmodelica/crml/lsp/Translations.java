@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -40,8 +41,18 @@ final class Translations {
         public String uri;
         /** Its text, e.g. with unsaved changes; null for the text of the open document. */
         public String text;
-        /** The package the generated class is placed in, as the 'within' clause; empty or null for the top level. */
+        /**
+         * The package the generated class is placed in, as the 'within'
+         * clause, unless {@link #outputFolder} is a package folder; empty or
+         * null for the top level.
+         */
         public String within;
+        /**
+         * The folder the client writes the Modelica file to, as a URI; null
+         * if it does not say. If it is a package folder, the class is placed
+         * in that package, whatever {@link #within} says.
+         */
+        public String outputFolder;
     }
 
     /** The result of {@code crml/translate}. */
@@ -54,8 +65,14 @@ final class Translations {
         public String modelName;
         /** The Modelica text of the model, starting with its 'within' clause. */
         public String modelica;
-        /** CRMLtoModelica.mo, the library the generated code uses. */
+        /** The package named by the 'within' clause of {@link #modelica}; empty for the top level. */
+        public String within;
+        /** CRMLtoModelica.mo, the library the generated code uses, with a 'within' clause if it goes into a package. */
         public String runtimeLibrary;
+        /** The folder to write {@link #runtimeLibrary} to, as a URI; null for the folder of the Modelica file. */
+        public String runtimeLibraryFolder;
+        /** What the user should know about where the files go, e.g. that a package overrides the 'within' asked for. */
+        public List<String> notes = new ArrayList<>();
         /** How many elements of the model were dropped or translated wrongly (ERROR), and translated otherwise than asked (WARNING). */
         public int errors;
         public int warnings;
@@ -78,6 +95,71 @@ final class Translations {
             this.result = result;
             this.diagnostics = diagnostics;
         }
+    }
+
+    /**
+     * Where the generated files go, as the folder they are written to
+     * decides: in a package folder, the class is placed in its package and
+     * the runtime library in its root package; elsewhere, as the setting says.
+     */
+    static final class Placement {
+        /** The package of the 'within' clause; empty for the top level. */
+        String within = "";
+        /** Why the model is not translated; null if it is. */
+        String refusal;
+        final List<String> notes = new ArrayList<>();
+        /** The folder of CRMLtoModelica.mo; null for that of the Modelica file. */
+        Path runtimeLibraryFolder;
+        /** The package CRMLtoModelica.mo is placed in; null for the top level, as it is written. */
+        String runtimeLibraryWithin;
+
+        /** CRMLtoModelica.mo as it is written here. */
+        String runtimeLibrary(String library) {
+            return runtimeLibraryWithin == null ? library : "within " + runtimeLibraryWithin + ";\n" + library;
+        }
+    }
+
+    /**
+     * Where the files of a translated model go.
+     *
+     * @param outputFolder the folder the Modelica file is written to; null if unknown
+     * @param setting the 'within' the user asked for, used outside packages
+     * @param modelName the name of the model, which is that of the class
+     * @param className the name of the class the Modelica file must hold
+     *     inside a package: that of the CRML file; null if that is no name
+     */
+    static Placement place(Path outputFolder, String setting, String modelName, String className) {
+        Placement placement = new Placement();
+        String asked = setting == null ? "" : setting.trim();
+        if (outputFolder == null || !Packages.isPackage(outputFolder)) {
+            placement.within = asked;
+            return placement;
+        }
+        String file = (className == null ? modelName : className) + ".mo";
+        String pack = Packages.qualifiedName(outputFolder);
+        if (!modelName.equals(className)) {
+            placement.refusal = "In package " + pack + ", " + file + " must define the class "
+                + (className == null ? "named like the file" : className) + ", but the model is " + modelName
+                + ": rename the file or the model.";
+            return placement;
+        }
+        placement.within = pack;
+        if (!asked.isEmpty() && !asked.equals(pack)) {
+            placement.notes.add("crml.translation.within is " + asked + ", but " + file + " is written into package "
+                + pack + ", so it is placed in " + pack + ".");
+        }
+
+        // Modelica finds CRMLtoModelica by looking outwards from the model,
+        // which stops at an encapsulated package: then it goes next to the model.
+        Path root = Packages.root(outputFolder);
+        boolean encapsulated = false;
+        for (Path folder = outputFolder; !folder.equals(root); folder = folder.getParent()) {
+            Packages.Declaration declaration = Packages.declaration(folder);
+            if (declaration != null && declaration.encapsulated) encapsulated = true;
+        }
+        placement.runtimeLibraryFolder = encapsulated ? outputFolder : root;
+        placement.runtimeLibraryWithin = Packages.qualifiedName(placement.runtimeLibraryFolder);
+        return placement;
     }
 
     /** The Modelica file text as the compiler's command line writes it. */

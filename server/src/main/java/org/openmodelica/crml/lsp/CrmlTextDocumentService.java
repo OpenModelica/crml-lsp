@@ -25,6 +25,7 @@ import org.eclipse.lsp4j.DidOpenTextDocumentParams;
 import org.eclipse.lsp4j.DidSaveTextDocumentParams;
 import org.eclipse.lsp4j.DocumentSymbol;
 import org.eclipse.lsp4j.DocumentSymbolParams;
+import org.eclipse.lsp4j.FileEvent;
 import org.eclipse.lsp4j.Hover;
 import org.eclipse.lsp4j.Location;
 import org.eclipse.lsp4j.LocationLink;
@@ -63,8 +64,8 @@ public class CrmlTextDocumentService implements TextDocumentService {
     private volatile boolean definitionLinks = true;
     /** The documentation of the items of the last completion, by the id in their data. */
     private volatile Map<String, String> lastDocumentation = new HashMap<>();
-    /** Made on the analysis thread, which alone uses it; loading the libraries takes a moment. */
-    private Analyzer analyzer;
+    /** The analysis groups; only the analysis thread uses them. Loading the libraries of a group takes a moment. */
+    private final Groups groups = new Groups();
 
     void connect(LanguageClient client) {
         this.client = client;
@@ -105,7 +106,7 @@ public class CrmlTextDocumentService implements TextDocumentService {
         open.remove(uri);
         ScheduledFuture<?> pending = pendingDiagnostics.remove(uri);
         if (pending != null) pending.cancel(false);
-        analysis.execute(() -> analyzer().close(uri));
+        analysis.execute(() -> groups.close(uri, open.keySet()));
         publish(uri, new ArrayList<>());
     }
 
@@ -136,7 +137,7 @@ public class CrmlTextDocumentService implements TextDocumentService {
             Map<String, String> documentation = new HashMap<>();
             List<CompletionItem> items;
             try {
-                items = analyzer().complete(uri, document, params.getPosition(), support, documentation);
+                items = groups.of(uri).complete(uri, document, params.getPosition(), support, documentation);
             } catch (RuntimeException e) {
                 System.err.println("Completion in " + uri + " failed; proposing keywords only:");
                 e.printStackTrace();
@@ -166,7 +167,7 @@ public class CrmlTextDocumentService implements TextDocumentService {
             ParsedDocument document = parsed(uri);
             if (document == null) return null;
             try {
-                return analyzer().hover(uri, document, params.getPosition(), hoverMarkdown);
+                return groups.of(uri).hover(uri, document, params.getPosition(), hoverMarkdown);
             } catch (RuntimeException e) {
                 System.err.println("Hover in " + uri + " failed:");
                 e.printStackTrace();
@@ -187,7 +188,7 @@ public class CrmlTextDocumentService implements TextDocumentService {
             List<LocationLink> links = new ArrayList<>();
             if (document != null) {
                 try {
-                    links = analyzer().definition(uri, document, params.getPosition());
+                    links = groups.of(uri).definition(uri, document, params.getPosition());
                 } catch (RuntimeException e) {
                     System.err.println("Going to a definition in " + uri + " failed:");
                     e.printStackTrace();
@@ -234,7 +235,8 @@ public class CrmlTextDocumentService implements TextDocumentService {
             String text = params.text != null ? params.text : open.get(uri);
             if (uri == null || text == null) return Translations.Result.refused("There is no CRML text to translate.");
             try {
-                Translations.Outcome outcome = analyzer().translate(uri, ParsedDocument.parse(text), params.within);
+                Translations.Outcome outcome = groups.of(uri).translate(uri, ParsedDocument.parse(text),
+                    params.within, params.outputFolder);
                 publish(uri, outcome.diagnostics);
                 return outcome.result;
             } catch (RuntimeException e) {
@@ -243,7 +245,7 @@ public class CrmlTextDocumentService implements TextDocumentService {
                 return Translations.Result.refused("The translation failed: " + e
                     + ". This is likely a bug of the CRML language server.");
             } finally {
-                if (!open.containsKey(uri)) analyzer().close(uri);
+                if (!open.containsKey(uri)) groups.close(uri, open.keySet());
             }
         }, analysis);
     }
@@ -270,16 +272,27 @@ public class CrmlTextDocumentService implements TextDocumentService {
         String text = open.get(uri);
         if (text == null) return;
         try {
-            publish(uri, analyzer().diagnose(uri, ParsedDocument.parse(text)));
+            publish(uri, groups.of(uri).diagnose(uri, ParsedDocument.parse(text)));
         } catch (RuntimeException e) {
             System.err.println("Analysis of " + uri + " failed:");
             e.printStackTrace();
         }
     }
 
-    private Analyzer analyzer() {
-        if (analyzer == null) analyzer = new Analyzer();
-        return analyzer;
+    /**
+     * Files changed on disk, as the client's watchers report them: a
+     * {@code package.mo} or a CRML file. The open documents whose group
+     * changed are analysed again.
+     */
+    void filesChanged(List<FileEvent> changes) {
+        analysis.execute(() -> {
+            try {
+                for (String uri : groups.filesChanged(changes, open.keySet())) scheduleDiagnostics(uri);
+            } catch (RuntimeException e) {
+                System.err.println("Taking the changed files failed:");
+                e.printStackTrace();
+            }
+        });
     }
 
     private void publish(String uri, List<Diagnostic> diagnostics) {

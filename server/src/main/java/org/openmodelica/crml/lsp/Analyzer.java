@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -32,15 +34,22 @@ import org.openmodelica.crml.compiler.crmlcv2.templates.Transformer;
 import org.openmodelica.crml.model.metamodel.Model;
 
 /**
- * Analyses CRML documents the way the compiler front end does, in one
- * {@link CrmlWorkspace} shared by the open documents and the bundled
- * libraries. Only the object model is built (parse, build, link, resolve
- * operator calls, validate); nothing is translated.
+ * Analyses the CRML documents of one group the way the compiler front end
+ * does, in one {@link CrmlWorkspace} with the bundled libraries. Only the
+ * object model is built (parse, build, link, resolve operator calls,
+ * validate); nothing is translated but on request.
  *
- * <p>The libraries are loaded and resolved once. Each analysis reloads the
- * document under its URI, so a model sees the libraries, and the other open
- * documents, by their declared names. A document that others depend on is
- * not reanalysed when it changes: theirs is, the next time they change.
+ * <p>A group is a root package folder, or the default group of the documents
+ * in no package (see {@link Groups}). A package group also loads every CRML
+ * file of its package folders from disk, so a model sees the libraries of its
+ * package whether they are open or not; an open document's text replaces
+ * the file's, until it is closed.
+ *
+ * <p>The libraries are loaded and resolved once. Each analysis puts the
+ * document's text under its URI, which costs nothing if it did not change, so
+ * a model sees the libraries, and the other files of its group, by their
+ * declared names. A document that others depend on is not reanalysed when it
+ * changes: theirs is, the next time they change.
  *
  * <p>A bundled library can be open as a document too, read-only under its
  * {@link #LIBRARY_SCHEME} URI, e.g. after going to the definition of one of
@@ -59,17 +68,32 @@ public final class Analyzer {
 
     private final CrmlWorkspace workspace = new CrmlWorkspace();
     private final List<CrmlResource> libraries = new ArrayList<>();
-    /** By URI: the text each resource of the workspace was loaded from, for positions in it. */
-    private final Map<String, String> texts = new HashMap<>();
+    /** The root package folder of the group; null for the default group. */
+    private final Path root;
+    /**
+     * By file: the URI its resource has, so that a file is loaded once
+     * whether the server read it from disk or the client sent it, and the
+     * two spell its URI differently (file:///c%3A/.. and file:///C:/..).
+     */
+    private final Map<Path, String> uris = new HashMap<>();
     /** By document: what was visible in its root the last time it had a DOM. */
     private final Map<String, ScopeSnapshot> lastScopes = new HashMap<>();
 
+    /** The default group: the bundled libraries and the documents put in it. */
     public Analyzer() {
+        this(null);
+    }
+
+    /**
+     * The group of a root package folder: the bundled libraries and every
+     * CRML file of its package folders, as they are on disk.
+     *
+     * @param root the root package folder; null for the default group
+     */
+    public Analyzer(Path root) {
+        this.root = root;
         for (String name : LIBRARIES) {
-            String text = read(name);
-            CrmlResource library = workspace.load(URI.createURI(libraryUri(name)), text);
-            texts.put(library.getURI().toString(), text);
-            libraries.add(library);
+            libraries.add(workspace.load(URI.createURI(libraryUri(name)), read(name)));
         }
         workspace.resolve();
         // Documents are not told about these: they are the server's own.
@@ -78,6 +102,47 @@ public final class Analyzer {
                 System.err.println(CrmlDiagnostic.format(problem, CrmlDiagnostic.LocationStyle.FULL));
             }
         }
+        if (root != null) {
+            for (Path folder : Packages.packageFolders(root)) {
+                for (Path file : Packages.crmlFiles(folder)) fileChanged(file);
+            }
+        }
+    }
+
+    /** The root package folder of the group; null for the default group. */
+    Path root() {
+        return root;
+    }
+
+    /** True if a file belongs to the package of this group, whether it exists or not. */
+    boolean inPackage(Path file) {
+        if (root == null || file == null || !file.getFileName().toString().endsWith(Packages.CRML_EXTENSION)) return false;
+        return root.equals(Packages.root(file.getParent()));
+    }
+
+    /**
+     * Takes a file of the package as it is on disk now: loads it, or its new
+     * text, or forgets it if it is gone. Not for a file open in the editor,
+     * whose text is the editor's.
+     *
+     * @return true if something changed
+     */
+    boolean fileChanged(Path file) {
+        String uri = uris.getOrDefault(file, Packages.uri(file));
+        if (!inPackage(file) || !Files.isRegularFile(file)) {
+            uris.remove(file);
+            lastScopes.remove(uri);
+            return workspace.remove(URI.createURI(uri)).changed();
+        }
+        String text;
+        try {
+            text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            System.err.println("Cannot read " + file + ": " + e);
+            return false;
+        }
+        uris.put(file, uri);
+        return workspace.put(URI.createURI(uri), text).changed();
     }
 
     /** The bundled libraries, as loaded; their problems are not reported to documents. */
@@ -99,7 +164,7 @@ public final class Analyzer {
         if (!document.errors.isEmpty()) {
             return Diagnostics.syntax(document);
         }
-        workspace.resolve();
+        workspace.resolve(resource.getURI());
         if (resource.getRoot() != null) lastScopes.put(uri, ScopeSnapshot.at(resource.getRoot()));
         workspace.validate(resource);
         return Diagnostics.of(resource, document);
@@ -154,7 +219,7 @@ public final class Analyzer {
         CrmlResource resource = analysed(uri, document);
         if (resource == null) return new ArrayList<>();
         return Definitions.at(resource, document, position, workspace,
-            declaring -> texts.get(declaring.getURI().toString()));
+            CrmlResource::getText);
     }
 
     /** The text of a bundled library, by its URI; null if it is not one. */
@@ -174,11 +239,20 @@ public final class Analyzer {
         return LIBRARY_SCHEME + ":/" + name;
     }
 
-    /** Loads the document's text under its URI, and remembers the text. */
+    /**
+     * Puts the document's text under its URI. If the file was loaded under
+     * another spelling of its URI, e.g. from disk, that one is removed first.
+     */
     private CrmlResource load(String uri, ParsedDocument document) {
-        CrmlResource resource = workspace.load(URI.createURI(uri), document.text);
-        texts.put(resource.getURI().toString(), document.text);
-        return resource;
+        Path file = Packages.path(uri);
+        if (file != null) {
+            String known = uris.put(file, uri);
+            if (known != null && !known.equals(uri)) {
+                workspace.remove(URI.createURI(known));
+                lastScopes.remove(known);
+            }
+        }
+        return workspace.load(URI.createURI(uri), document.text);
     }
 
     /**
@@ -188,20 +262,28 @@ public final class Analyzer {
     private CrmlResource analysed(String uri, ParsedDocument document) {
         if (isLibrary(uri)) return resource(uri);
         CrmlResource resource = load(uri, document);
-        workspace.resolve();
+        workspace.resolve(resource.getURI());
         return resource;
+    }
+
+    /** As {@link #translate(String, ParsedDocument, String, String)}, for a client that does not say where it writes. */
+    public Translations.Outcome translate(String uri, ParsedDocument document, String within) {
+        return translate(uri, document, within, null);
     }
 
     /**
      * Translates the document to Modelica, if it is a model without errors,
      * as the compiler's command line does, but with the bundled libraries and
-     * the open documents in scope.
+     * the files of the group in scope.
      *
-     * @param within the package the generated class is placed in; empty or null for the top level
+     * @param within the package the generated class is placed in outside
+     *     packages; empty or null for the top level
+     * @param outputFolder the URI of the folder the Modelica file is written
+     *     to; if it is a package folder, the class goes into that package
      * @return what to write, or why not, and the diagnostics of the document,
      *     those of the translation included
      */
-    public Translations.Outcome translate(String uri, ParsedDocument document, String within) {
+    public Translations.Outcome translate(String uri, ParsedDocument document, String within, String outputFolder) {
         if (isLibrary(uri)) {
             return new Translations.Outcome(Translations.Result.refused(
                 "This is a library bundled with the language server: only a model can be translated to Modelica."),
@@ -212,7 +294,7 @@ public final class Analyzer {
             return new Translations.Outcome(Translations.Result.refused(
                 "The file has syntax errors; fix them first."), Diagnostics.syntax(document));
         }
-        workspace.resolve();
+        workspace.resolve(resource.getURI());
         EObject root = resource.getRoot();
         if (root != null) lastScopes.put(uri, ScopeSnapshot.at(root));
         workspace.validate(resource);
@@ -226,6 +308,12 @@ public final class Analyzer {
             String what = header == null ? "The file" : header.name() + " is a " + header.kind() + ":";
             return new Translations.Outcome(Translations.Result.refused(
                 what + " only a model can be translated to Modelica."), diagnostics);
+        }
+        String modelName = ((Model) root).getName();
+        Path folder = outputFolder == null ? null : Packages.path(outputFolder);
+        Translations.Placement placement = Translations.place(folder, within, modelName, rootName(uri));
+        if (placement.refusal != null) {
+            return new Translations.Outcome(Translations.Result.refused(placement.refusal), diagnostics);
         }
 
         TranslationResult translation;
@@ -242,9 +330,13 @@ public final class Analyzer {
         }
         Translations.Result result = new Translations.Result();
         result.translated = true;
-        result.modelName = ((Model) root).getName();
-        result.modelica = Translations.modelicaFile(within, translation.text());
-        result.runtimeLibrary = Translations.runtimeLibrary();
+        result.modelName = modelName;
+        result.within = placement.within;
+        result.modelica = Translations.modelicaFile(placement.within, translation.text());
+        result.runtimeLibrary = placement.runtimeLibrary(Translations.runtimeLibrary());
+        result.runtimeLibraryFolder = placement.runtimeLibraryFolder == null ? null
+            : Packages.uri(placement.runtimeLibraryFolder);
+        result.notes.addAll(placement.notes);
         for (org.openmodelica.crml.compiler.crmlcv2.Diagnostic problem : translation.diagnostics()) {
             boolean error = problem.severity() == org.openmodelica.crml.compiler.crmlcv2.Diagnostic.Severity.ERROR;
             boolean warning = problem.severity() == org.openmodelica.crml.compiler.crmlcv2.Diagnostic.Severity.WARNING;
@@ -311,16 +403,20 @@ public final class Analyzer {
         return resource == null ? null : resource.getRoot();
     }
 
-    /** Forgets a closed document: other documents can no longer depend on it. */
+    /**
+     * Forgets a closed document: other documents can no longer depend on it,
+     * unless it is a file of the package, which goes back to its text on disk.
+     */
     public void close(String uri) {
         if (isLibrary(uri)) return;
         lastScopes.remove(uri);
-        CrmlResource resource = resource(uri);
-        if (resource == null) return;
-        texts.remove(resource.getURI().toString());
-        workspace.getIndex().remove(resource);
-        resource.unload();
-        workspace.getResourceSet().getResources().remove(resource);
+        Path file = Packages.path(uri);
+        if (inPackage(file) && Files.isRegularFile(file)) {
+            fileChanged(file);
+            return;
+        }
+        if (file != null && uri.equals(uris.get(file))) uris.remove(file);
+        workspace.remove(URI.createURI(uri));
     }
 
     private CrmlResource resource(String uri) {

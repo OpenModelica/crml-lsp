@@ -8,6 +8,7 @@ import java.util.stream.Collectors;
 import org.eclipse.lsp4j.MessageActionItem;
 import org.eclipse.lsp4j.MessageParams;
 import org.eclipse.lsp4j.PublishDiagnosticsParams;
+import org.eclipse.lsp4j.RegistrationParams;
 import org.eclipse.lsp4j.ShowMessageRequestParams;
 import org.eclipse.lsp4j.services.LanguageClient;
 
@@ -15,6 +16,13 @@ import org.eclipse.lsp4j.services.LanguageClient;
 class TestClient implements LanguageClient {
     final List<PublishDiagnosticsParams> diagnostics = new CopyOnWriteArrayList<>();
     final List<MessageParams> messages = new CopyOnWriteArrayList<>();
+    final List<RegistrationParams> registrations = new CopyOnWriteArrayList<>();
+
+    @Override
+    public CompletableFuture<Void> registerCapability(RegistrationParams params) {
+        registrations.add(params);
+        return CompletableFuture.completedFuture(null);
+    }
 
     @Override
     public void telemetryEvent(Object object) {

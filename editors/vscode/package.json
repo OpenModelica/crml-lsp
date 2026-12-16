@@ -71,7 +71,7 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "Package the generated Modelica classes are placed in, written as their `within` clause, e.g. `Requirements`. Empty: the top level."
+          "markdownDescription": "Package the generated Modelica classes are placed in, written as their `within` clause, e.g. `Requirements`. Empty: the top level. Ignored when the output folder holds a `package.mo`: the class then goes into that package, and `CRMLtoModelica.mo` into its root package."
         }
       }
     },

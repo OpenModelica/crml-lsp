@@ -15,8 +15,10 @@ export interface TranslateParams {
     uri: string;
     /** The text to translate, unsaved changes included. */
     text: string;
-    /** The package the generated class is placed in; empty for the top level. */
+    /** The package the generated class is placed in outside packages (crml.translation.within); empty for the top level. */
     within: string;
+    /** The folder the Modelica file is written to. If it holds a package.mo, the class goes into that package. */
+    outputFolder: string;
 }
 
 export interface TranslateResult {
@@ -26,8 +28,14 @@ export interface TranslateResult {
     modelName?: string;
     /** The Modelica text, starting with its within clause. */
     modelica?: string;
-    /** CRMLtoModelica.mo, as the compiler that translated it has it. */
+    /** The package of that within clause; empty for the top level. */
+    within?: string;
+    /** CRMLtoModelica.mo, as the compiler that translated it has it, with a within clause inside a package. */
     runtimeLibrary?: string;
+    /** Where to write runtimeLibrary: the root package of the output folder; absent for the output folder itself. */
+    runtimeLibraryFolder?: string;
+    /** Where the files go that the user should know, e.g. that the package of the output folder overrides crml.translation.within. */
+    notes?: string[];
     /** Elements of the model dropped or translated wrongly, and translated otherwise than asked. */
     errors: number;
     warnings: number;
@@ -66,13 +74,17 @@ export function needsRuntimeLibrary(existing: string | undefined, wanted: string
 
 /**
  * What to tell about a translation that was written: a warning if elements
- * of the model were lost, else a short note for the status bar.
+ * of the model were lost, or if there are notes on where the files went;
+ * else a short note for the status bar.
  */
 export function outcomeMessage(fileName: string, result: TranslateResult): { warning: boolean, text: string } {
+    const placement = (result.notes ?? []).join(" ");
     if (result.errors > 0) {
         const elements = result.errors === 1 ? "1 element" : `${result.errors} elements`;
-        return { warning: true, text: `${fileName} written, but ${elements} of ${result.modelName} could not be translated; see Problems.` };
+        return { warning: true, text: `${fileName} written, but ${elements} of ${result.modelName} could not be translated; see Problems.`
+            + (placement ? ` ${placement}` : "") };
     }
+    if (placement) return { warning: true, text: `${fileName} written. ${placement}` };
     const notes: string[] = [];
     if (result.warnings > 0) notes.push(result.warnings === 1 ? "1 warning" : `${result.warnings} warnings`);
     if (result.errorsElsewhere > 0) {

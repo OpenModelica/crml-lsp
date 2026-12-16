@@ -26,8 +26,9 @@ class LibrariesTest {
                     problems.add(library.getURI().lastSegment() + ": unresolved operator call " + text(object));
                 }
             });
-            if (library.getState() != CrmlResource.State.RESOLVED) {
-                problems.add(library.getURI().lastSegment() + ": " + library.getState());
+            if (library.getAnalysis() == null || !library.isComplete()) {
+                problems.add(library.getURI().lastSegment() + ": "
+                    + (library.getAnalysis() == null ? "not resolved" : "incomplete"));
             }
         }
         assertEquals(List.of(), problems);

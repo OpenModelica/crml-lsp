@@ -43,6 +43,15 @@ test("warns only when elements of the model itself were not translated", () => {
         { warning: true, text: "Speed.mo written, but 2 elements of Speed could not be translated; see Problems." });
 });
 
+test("warns with the notes on where the files went", () => {
+    const result: TranslateResult = { translated: true, modelName: "Speed", errors: 0, warnings: 0, errorsElsewhere: 0 };
+    const note = "crml.translation.within is Requirements, but Speed.mo is written into package Lib, so it is placed in Lib.";
+    assert.deepEqual(outcomeMessage("Speed.mo", { ...result, notes: [] }), { warning: false, text: "Speed.mo written" });
+    assert.deepEqual(outcomeMessage("Speed.mo", { ...result, notes: [note] }), { warning: true, text: `Speed.mo written. ${note}` });
+    assert.deepEqual(outcomeMessage("Speed.mo", { ...result, errors: 1, notes: [note] }),
+        { warning: true, text: `Speed.mo written, but 1 element of Speed could not be translated; see Problems. ${note}` });
+});
+
 test("offers the translation in the editor title, the context menus and the command palette", () => {
     const command = manifest.contributes.commands.find((c: { command: string }) => c.command === TRANSLATE_COMMAND);
     assert.ok(command, "the command is declared");

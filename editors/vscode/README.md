@@ -18,8 +18,9 @@ Language support for CRML, the Common Requirement Modeling Language.
   the type a type is based on, a superclass, the member a constructor binds
   (`cav` in `new Pump (cav is false)`), the operator a call resolves to (at
   any of its keywords), and the library or model in `… union`. The
-  declaration can be in the file, another open file or a library bundled
-  with the language server, which then opens read-only. Built-in types and
+  declaration can be in the file, another file the model sees (see
+  *Libraries*) or a library bundled with the language server, which then
+  opens read-only. Built-in types and
   operators have no declaration to go to.
 - **Outline** of models, classes, types, variables, operators and templates,
   also in the breadcrumbs and through *Go to Symbol in Editor* (`Ctrl+Shift+O`).
@@ -52,11 +53,17 @@ Language support for CRML, the Common Requirement Modeling Language.
   files in the Explorer (also for several selected files), or *CRML: Translate
   to Modelica* in the command palette.
   - `Name.crml` is translated as the CRML compiler's command line does, but
-    with the bundled libraries and the open files in scope, and with unsaved
-    changes. `Name.mo` is written next to it, or to
+    with the bundled libraries and the files the model sees in scope, and
+    with unsaved changes. `Name.mo` is written next to it, or to
     `crml.translation.outputFolder`, and opens beside the model.
+  - If that folder holds a `package.mo`, the class is placed in that
+    Modelica package: its `within` clause names the package, whatever
+    `crml.translation.within` says. The model must then be named like its
+    file, as Modelica requires.
   - `CRMLtoModelica.mo`, the Modelica library the generated code uses, is
     written to the same folder, unless the same version is already there.
+    Inside a package, it goes to the root package instead, once, with a
+    `within` clause naming it.
   - Only a model without errors is translated. What could not be translated
     is listed in *Problems*: elements of the model on the element; operators
     of a library it uses, which are translated too, as warnings on its name.
@@ -71,8 +78,15 @@ current grammar accepts; the differences are listed at the top of each file
 [crml-lsp repository](https://github.com/PELAB-LiU/crml-lsp)).
 Note that FORM-L declares itself `FORML`, not `FORM_L`.
 
-Other open files are seen as well: a model can use a library that is open in
-the editor.
+Other files are seen as well, depending on where the model is:
+
+- **In a Modelica package**, a folder with a `package.mo`: every `.crml` file
+  of the package, open or not. That includes the files in its subpackages, the
+  subfolders that have a `package.mo` too. Unsaved changes of open files count.
+  Files of other packages are not seen, so two packages may each have a
+  library of the same name. Changes on disk, and `package.mo` files that
+  appear or go, are followed.
+- **In no package**: the other open files that are in no package.
 
 ## Requirements
 
@@ -94,7 +108,7 @@ If no suitable Java is found, highlighting keeps working, and the
 | `crml.java.home` | Folder of the Java 11+ installation to run the language server with. |
 | `crml.trace.server` | Logs the messages between VS Code and the language server: `off`, `messages` or `verbose`. |
 | `crml.translation.outputFolder` | Folder the Modelica files are written to. Empty: next to the CRML file; a relative path is taken from the workspace folder. |
-| `crml.translation.within` | Package the generated Modelica classes are placed in, as their `within` clause. Empty: the top level. |
+| `crml.translation.within` | Package the generated Modelica classes are placed in, as their `within` clause. Empty: the top level. Ignored when the output folder holds a `package.mo`. |
 
 The command *CRML: Restart Language Server* restarts the server, for example
 after changing `crml.java.home`.
