@@ -20,6 +20,9 @@ dependencies {
         exclude(group = "com.aventstack")
         exclude(group = "com.j2html")
     }
+    // The Modelica object model the translation produces (ClassDefinition):
+    // the server runs the compiler's Transformer itself, see Analyzer.translate.
+    implementation("org.openmodelica.crml:crml-modelica:$crmlVersion")
     // Parsing for the editor uses the generated lexer and parser directly. The
     // version must be the one crml-language was generated with: the parser
     // checks it on load.

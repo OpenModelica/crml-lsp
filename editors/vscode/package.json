@@ -2,7 +2,7 @@
   "name": "crml",
   "displayName": "CRML",
   "description": "Language support for CRML, the Common Requirement Modeling Language",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "publisher": "openmodelica",
   "license": "SEE LICENSE IN OSMC-License.txt",
   "private": true,
@@ -71,7 +71,7 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "markdownDescription": "Package the generated Modelica classes are placed in, written as their `within` clause, e.g. `Requirements`. Empty: the top level."
+          "markdownDescription": "Package the generated Modelica classes are placed in, written as their `within` clause, e.g. `Requirements`. Empty: the top level. Ignored when the output folder holds a `package.mo`: the class then goes into that package, and `CRMLtoModelica.mo` into its root package."
         }
       }
     },
@@ -86,19 +86,29 @@
         "title": "Translate to Modelica",
         "category": "CRML",
         "icon": "$(play)"
+      },
+      {
+        "command": "crml.exportExternals",
+        "title": "Export Externals",
+        "category": "CRML"
       }
     ],
     "menus": {
       "editor/title/run": [
         {
           "command": "crml.translateToModelica",
-          "when": "resourceLangId == crml",
+          "when": "resourceLangId == crml && resource not in crml.untranslatableFiles && resourcePath not in crml.untranslatableFiles",
           "group": "navigation"
         }
       ],
       "editor/context": [
         {
           "command": "crml.translateToModelica",
+          "when": "resourceLangId == crml && resource not in crml.untranslatableFiles && resourcePath not in crml.untranslatableFiles",
+          "group": "1_crml"
+        },
+        {
+          "command": "crml.exportExternals",
           "when": "resourceLangId == crml",
           "group": "1_crml"
         }
@@ -106,13 +116,22 @@
       "explorer/context": [
         {
           "command": "crml.translateToModelica",
-          "when": "resourceExtname == .crml",
+          "when": "resourceExtname == .crml && resource not in crml.untranslatableFiles && resourcePath not in crml.untranslatableFiles",
           "group": "navigation@90"
+        },
+        {
+          "command": "crml.exportExternals",
+          "when": "resourceExtname == .crml",
+          "group": "navigation@91"
         }
       ],
       "commandPalette": [
         {
           "command": "crml.translateToModelica",
+          "when": "editorLangId == crml && resource not in crml.untranslatableFiles && resourcePath not in crml.untranslatableFiles"
+        },
+        {
+          "command": "crml.exportExternals",
           "when": "editorLangId == crml"
         }
       ]
@@ -125,7 +144,7 @@
           "comments": "off",
           "strings": "off"
         },
-        "editor.suggestOnTriggerCharacters": false,
+        "editor.suggestOnTriggerCharacters": true,
         "editor.wordBasedSuggestions": "off"
       },
       "editor.semanticTokenColorCustomizations": {

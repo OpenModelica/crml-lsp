@@ -17,6 +17,7 @@ import java.nio.file.Paths;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import com.google.gson.JsonObject;
 import org.eclipse.lsp4j.ClientCapabilities;
 import org.eclipse.lsp4j.CompletionCapabilities;
 import org.eclipse.lsp4j.CompletionItem;
@@ -46,8 +47,6 @@ import org.eclipse.lsp4j.services.LanguageClient;
 import org.eclipse.lsp4j.services.LanguageServer;
 import org.junit.jupiter.api.Test;
 
-import com.google.gson.JsonObject;
-
 class LifecycleTest {
     /** Connects a client to a server in this process, through pipes. */
     private static LanguageServer connect(TestClient client) throws IOException {
@@ -76,6 +75,7 @@ class LifecycleTest {
         assertTrue(capabilities.getDocumentSymbolProvider().getLeft());
         assertNotNull(capabilities.getCompletionProvider());
         assertNotNull(capabilities.getSemanticTokensProvider());
+        assertTrue(capabilities.getDefinitionProvider().getLeft());
         remote.initialized(new InitializedParams());
         remote.shutdown().get(10, TimeUnit.SECONDS);
     }
@@ -120,7 +120,8 @@ class LifecycleTest {
         params.setCapabilities(new ClientCapabilities(null, text, null));
         CompletionOptions options = remote.initialize(params).get(10, TimeUnit.SECONDS).getCapabilities().getCompletionProvider();
         assertTrue(options.getResolveProvider());
-        assertNull(options.getTriggerCharacters(), "completion is asked for explicitly");
+        assertEquals(List.of(".", "[", "(", ","), options.getTriggerCharacters(),
+            "completion is asked for explicitly, by the dot of a path, and where a type follows");
 
         String uri = "file:///test/C.crml";
         remote.getTextDocumentService().didOpen(new DidOpenTextDocumentParams(

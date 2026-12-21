@@ -1,5 +1,6 @@
 package org.openmodelica.crml.lsp;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -11,12 +12,16 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import com.google.gson.JsonPrimitive;
 import org.eclipse.lsp4j.CodeLens;
 import org.eclipse.lsp4j.CodeLensParams;
 import org.eclipse.lsp4j.Command;
+import org.eclipse.lsp4j.CompletionContext;
 import org.eclipse.lsp4j.CompletionItem;
 import org.eclipse.lsp4j.CompletionList;
 import org.eclipse.lsp4j.CompletionParams;
+import org.eclipse.lsp4j.CompletionTriggerKind;
+import org.eclipse.lsp4j.DefinitionParams;
 import org.eclipse.lsp4j.Diagnostic;
 import org.eclipse.lsp4j.DidChangeTextDocumentParams;
 import org.eclipse.lsp4j.DidCloseTextDocumentParams;
@@ -24,8 +29,11 @@ import org.eclipse.lsp4j.DidOpenTextDocumentParams;
 import org.eclipse.lsp4j.DidSaveTextDocumentParams;
 import org.eclipse.lsp4j.DocumentSymbol;
 import org.eclipse.lsp4j.DocumentSymbolParams;
+import org.eclipse.lsp4j.FileEvent;
 import org.eclipse.lsp4j.Hover;
 import org.eclipse.lsp4j.HoverParams;
+import org.eclipse.lsp4j.Location;
+import org.eclipse.lsp4j.LocationLink;
 import org.eclipse.lsp4j.PublishDiagnosticsParams;
 import org.eclipse.lsp4j.SemanticTokens;
 import org.eclipse.lsp4j.SemanticTokensParams;
@@ -34,8 +42,14 @@ import org.eclipse.lsp4j.TextDocumentContentChangeEvent;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
 import org.eclipse.lsp4j.services.LanguageClient;
 import org.eclipse.lsp4j.services.TextDocumentService;
-
-import com.google.gson.JsonPrimitive;
+import org.openmodelica.crml.lsp.analysis.Groups;
+import org.openmodelica.crml.lsp.document.ParsedDocument;
+import org.openmodelica.crml.lsp.features.completion.CompletionEngine;
+import org.openmodelica.crml.lsp.features.completion.KeywordCompletion;
+import org.openmodelica.crml.lsp.features.externals.Externals;
+import org.openmodelica.crml.lsp.features.semantictokens.SemanticTokensProvider;
+import org.openmodelica.crml.lsp.features.symbols.DocumentSymbols;
+import org.openmodelica.crml.lsp.features.translation.Translations;
 
 /**
  * Keeps the text of the open documents and answers questions about them.
@@ -56,10 +70,12 @@ public class CrmlTextDocumentService implements TextDocumentService {
     private volatile CompletionEngine.ClientSupport support = CompletionEngine.ClientSupport.FULL;
     /** True if the client shows Markdown in hovers. */
     private volatile boolean hoverMarkdown = true;
+    /** True if the client takes links for definitions, with the range of the origin and of the whole target. */
+    private volatile boolean definitionLinks = true;
     /** The documentation of the items of the last completion, by the id in their data. */
     private volatile Map<String, String> lastDocumentation = new HashMap<>();
-    /** Made on the analysis thread, which alone uses it; loading the libraries takes a moment. */
-    private Analyzer analyzer;
+    /** The analysis groups; only the analysis thread uses them. Loading the libraries of a group takes a moment. */
+    private final Groups groups = new Groups();
 
     void connect(LanguageClient client) {
         this.client = client;
@@ -71,6 +87,10 @@ public class CrmlTextDocumentService implements TextDocumentService {
 
     void hoverMarkdown(boolean hoverMarkdown) {
         this.hoverMarkdown = hoverMarkdown;
+    }
+
+    void definitionLinks(boolean definitionLinks) {
+        this.definitionLinks = definitionLinks;
     }
 
     @Override
@@ -96,7 +116,7 @@ public class CrmlTextDocumentService implements TextDocumentService {
         open.remove(uri);
         ScheduledFuture<?> pending = pendingDiagnostics.remove(uri);
         if (pending != null) pending.cancel(false);
-        analysis.execute(() -> analyzer().close(uri));
+        analysis.execute(() -> groups.close(uri, open.keySet()));
         publish(uri, new ArrayList<>());
     }
 
@@ -124,18 +144,29 @@ public class CrmlTextDocumentService implements TextDocumentService {
         return CompletableFuture.supplyAsync(() -> {
             ParsedDocument document = parsed(uri);
             if (document == null) return Either.forRight(new CompletionList(false, new ArrayList<>()));
+            String trigger = triggerCharacter(params);
+            if (trigger != null && !CompletionEngine.answersTrigger(document, params.getPosition(), trigger)) {
+                return Either.forRight(new CompletionList(false, new ArrayList<>()));
+            }
             Map<String, String> documentation = new HashMap<>();
-            List<CompletionItem> items;
+            CompletionList list;
             try {
-                items = analyzer().complete(uri, document, params.getPosition(), support, documentation);
+                list = groups.of(uri).complete(uri, document, params.getPosition(), support, documentation);
             } catch (RuntimeException e) {
                 System.err.println("Completion in " + uri + " failed; proposing keywords only:");
                 e.printStackTrace();
-                items = KeywordCompletion.at(document, params.getPosition());
+                list = new CompletionList(false, KeywordCompletion.at(document, params.getPosition()));
             }
             lastDocumentation = documentation;
-            return Either.forRight(new CompletionList(false, items));
+            return Either.forRight(list);
         }, analysis);
+    }
+
+    /** The character whose typing asked for the completion; null if the user or typing a word did. */
+    private static String triggerCharacter(CompletionParams params) {
+        CompletionContext context = params.getContext();
+        return context != null && context.getTriggerKind() == CompletionTriggerKind.TriggerCharacter
+            ? context.getTriggerCharacter() : null;
     }
 
     /** Adds the documentation of an item of the last completion. */
@@ -157,12 +188,37 @@ public class CrmlTextDocumentService implements TextDocumentService {
             ParsedDocument document = parsed(uri);
             if (document == null) return null;
             try {
-                return analyzer().hover(uri, document, params.getPosition(), hoverMarkdown);
+                return groups.of(uri).hover(uri, document, params.getPosition(), hoverMarkdown);
             } catch (RuntimeException e) {
                 System.err.println("Hover in " + uri + " failed:");
                 e.printStackTrace();
                 return null;
             }
+        }, analysis);
+    }
+
+    /**
+     * On the analysis thread, as completion. Links if the client takes them;
+     * else the locations of the declarations' names.
+     */
+    @Override
+    public CompletableFuture<Either<List<? extends Location>, List<? extends LocationLink>>> definition(DefinitionParams params) {
+        String uri = params.getTextDocument().getUri();
+        return CompletableFuture.supplyAsync(() -> {
+            ParsedDocument document = parsed(uri);
+            List<LocationLink> links = new ArrayList<>();
+            if (document != null) {
+                try {
+                    links = groups.of(uri).definition(uri, document, params.getPosition());
+                } catch (RuntimeException e) {
+                    System.err.println("Going to a definition in " + uri + " failed:");
+                    e.printStackTrace();
+                }
+            }
+            if (definitionLinks) return Either.<List<? extends Location>, List<? extends LocationLink>>forRight(links);
+            List<Location> locations = new ArrayList<>();
+            for (LocationLink link : links) locations.add(new Location(link.getTargetUri(), link.getTargetSelectionRange()));
+            return Either.<List<? extends Location>, List<? extends LocationLink>>forLeft(locations);
         }, analysis);
     }
 
@@ -200,7 +256,8 @@ public class CrmlTextDocumentService implements TextDocumentService {
             String text = params.text != null ? params.text : open.get(uri);
             if (uri == null || text == null) return Translations.Result.refused("There is no CRML text to translate.");
             try {
-                Translations.Outcome outcome = analyzer().translate(uri, ParsedDocument.parse(text), params.within);
+                Translations.Outcome outcome = groups.of(uri).translate(uri, ParsedDocument.parse(text),
+                    params.within, params.outputFolder);
                 publish(uri, outcome.diagnostics);
                 return outcome.result;
             } catch (RuntimeException e) {
@@ -209,7 +266,32 @@ public class CrmlTextDocumentService implements TextDocumentService {
                 return Translations.Result.refused("The translation failed: " + e
                     + ". This is likely a bug of the CRML language server.");
             } finally {
-                if (!open.containsKey(uri)) analyzer().close(uri);
+                if (!open.containsKey(uri)) groups.close(uri, open.keySet());
+            }
+        }, analysis);
+    }
+
+    /**
+     * The externals file of a document: of the open one, or of the text the
+     * client sends. Its diagnostics are published, as for a translation; a
+     * document that is not open is then forgotten again.
+     */
+    CompletableFuture<Externals.Result> externals(Externals.Params params) {
+        return CompletableFuture.supplyAsync(() -> {
+            String uri = params.uri;
+            String text = params.text != null ? params.text : open.get(uri);
+            if (uri == null || text == null) return Externals.Result.refused("There is no CRML text to export the externals of.");
+            try {
+                Externals.Outcome outcome = groups.of(uri).externals(uri, ParsedDocument.parse(text));
+                publish(uri, outcome.diagnostics);
+                return outcome.result;
+            } catch (RuntimeException e) {
+                System.err.println("Exporting the externals of " + uri + " failed:");
+                e.printStackTrace();
+                return Externals.Result.refused("The export failed: " + e
+                    + ". This is likely a bug of the CRML language server.");
+            } finally {
+                if (!open.containsKey(uri)) groups.close(uri, open.keySet());
             }
         }, analysis);
     }
@@ -236,16 +318,43 @@ public class CrmlTextDocumentService implements TextDocumentService {
         String text = open.get(uri);
         if (text == null) return;
         try {
-            publish(uri, analyzer().diagnose(uri, ParsedDocument.parse(text)));
+            publish(uri, groups.of(uri).diagnose(uri, ParsedDocument.parse(text)));
         } catch (RuntimeException e) {
             System.err.println("Analysis of " + uri + " failed:");
             e.printStackTrace();
         }
     }
 
-    private Analyzer analyzer() {
-        if (analyzer == null) analyzer = new Analyzer();
-        return analyzer;
+    /**
+     * The workspace folders: the default group reads their loose CRML files,
+     * those in no package. The open documents in no package are analysed again.
+     */
+    void workspaceFolders(List<Path> folders) {
+        List<Path> copy = new ArrayList<>(folders);
+        analysis.execute(() -> {
+            try {
+                for (String uri : groups.workspaceFolders(copy, open.keySet())) scheduleDiagnostics(uri);
+            } catch (RuntimeException e) {
+                System.err.println("Taking the workspace folders failed:");
+                e.printStackTrace();
+            }
+        });
+    }
+
+    /**
+     * Files changed on disk, as the client's watchers report them: a
+     * {@code package.mo} or a CRML file. The open documents whose group
+     * changed are analysed again.
+     */
+    void filesChanged(List<FileEvent> changes) {
+        analysis.execute(() -> {
+            try {
+                for (String uri : groups.filesChanged(changes, open.keySet())) scheduleDiagnostics(uri);
+            } catch (RuntimeException e) {
+                System.err.println("Taking the changed files failed:");
+                e.printStackTrace();
+            }
+        });
     }
 
     private void publish(String uri, List<Diagnostic> diagnostics) {
