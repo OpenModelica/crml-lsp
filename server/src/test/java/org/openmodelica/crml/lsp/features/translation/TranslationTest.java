@@ -82,6 +82,21 @@ class TranslationTest {
     }
 
     @Test
+    void samplesRealIntegerAndBooleanValuesAtAClock() {
+        // The compiler translates 'at' since CRML elephant c044113a, with the blocks of CRMLtoModelica.mo.
+        String text = "model Sampled is {\n  Real x is external;\n  Integer n is external;\n  Boolean b is external;\n"
+            + "  Boolean e is external;\n  Clock c is new Clock e;\n"
+            + "  Real xc is x at c;\n  Integer nc is n at c;\n  Boolean bc is b at c;\n};";
+        Translations.Outcome outcome = translate(text, "");
+        assertTrue(outcome.result.translated, outcome.result.message + " " + outcome.diagnostics);
+        assertEquals(0, outcome.result.errors, outcome.diagnostics.toString());
+        for (String block : new String[] {"atReal", "atInteger", "atBoolean4"}) {
+            assertTrue(outcome.result.modelica.contains("CRMLtoModelica.Blocks." + block), block + ": " + outcome.result.modelica);
+            assertTrue(outcome.result.runtimeLibrary.contains("block " + block), block);
+        }
+    }
+
+    @Test
     void refusesLibraries() {
         Translations.Outcome outcome = translate("library L is {\n  Operator [Boolean] 'twice' Boolean b = b and b;\n};", "");
         assertFalse(outcome.result.translated);
